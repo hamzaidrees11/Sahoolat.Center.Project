@@ -1,12 +1,153 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>First Website</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Handcrafted metal wall art and sculptures, made to bring character to your space.">
+  <title>Metal Canvas — Art shaped by hand</title>
+
+  <!-- Connects this page to the separate CSS file -->
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-    <h3>How are You</h3>
-    <h1>I am fine</h1>
+  <div class="announcement">
+    Handcrafted metal art — free shipping on orders over $150
+  </div>
+
+  <header class="site-header">
+    <a class="logo" href="#">METAL<span>CANVAS</span></a>
+
+    <nav class="navigation" aria-label="Main navigation">
+      <a href="#shop">Shop</a>
+      <a href="#collections">Collections</a>
+      <a href="#our-story">Our story</a>
+      <a href="#contact">Contact</a>
+    </nav>
+
+    <a class="cart-link" href="#shop">Cart <span>0</span></a>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-content">
+        <p class="eyebrow">Metal, made meaningful</p>
+        <h1>Art shaped by hand. Made to last.</h1>
+        <p class="hero-description">
+          Discover one-of-a-kind metal wall art and sculptural pieces,
+          thoughtfully crafted for the spaces you call home.
+        </p>
+        <a class="button button-dark" href="#shop">Explore the collection</a>
+      </div>
+
+      <div class="hero-image" role="img" aria-label="Modern art-filled interior">
+        <span class="image-caption">Form. Fire. Finish.</span>
+      </div>
+    </section>
+
+    <section class="benefits" aria-label="Why shop Metal Canvas">
+      <div><strong>Made by hand</strong><span>Crafted with care in our studio</span></div>
+      <div><strong>Built to last</strong><span>Durable materials and finishes</span></div>
+      <div><strong>Ready to display</strong><span>Easy-to-hang art for your home</span></div>
+    </section>
+
+    <section class="shop-section" id="shop">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">The collection</p>
+          <h2>Find your statement piece.</h2>
+        </div>
+        <a class="text-link" href="#collections">Browse all collections →</a>
+      </div>
+
+      <div class="product-grid">
+        <article class="product-card">
+          <a class="product-image image-one" href="#contact" aria-label="Ask about Ember Bloom metal wall sculpture">
+            <span class="product-tag">Bestseller</span>
+          </a>
+          <div class="product-details">
+            <div>
+              <h3>Ember Bloom</h3>
+              <p>Hand-forged wall sculpture</p>
+            </div>
+            <span class="price">$185</span>
+          </div>
+          <a class="add-link" href="#contact">Enquire about this piece</a>
+        </article>
+
+        <article class="product-card">
+          <a class="product-image image-two" href="#contact" aria-label="Ask about Ridgeline metal wall art">
+            <span class="product-tag">New</span>
+          </a>
+          <div class="product-details">
+            <div>
+              <h3>Ridgeline</h3>
+              <p>Textured steel wall art</p>
+            </div>
+            <span class="price">$240</span>
+          </div>
+          <a class="add-link" href="#contact">Enquire about this piece</a>
+        </article>
+
+        <article class="product-card">
+          <a class="product-image image-three" href="#contact" aria-label="Ask about Solstice metal sculpture">
+            <span class="product-tag">Limited</span>
+          </a>
+          <div class="product-details">
+            <div>
+              <h3>Solstice</h3>
+              <p>Layered metal artwork</p>
+            </div>
+            <span class="price">$210</span>
+          </div>
+          <a class="add-link" href="#contact">Enquire about this piece</a>
+        </article>
+
+        <article class="product-card">
+          <a class="product-image image-four" href="#contact" aria-label="Ask about the Foundry collection">
+            <span class="product-tag">Small batch</span>
+          </a>
+          <div class="product-details">
+            <div>
+              <h3>Foundry No. 04</h3>
+              <p>Industrial metal artwork</p>
+            </div>
+            <span class="price">$165</span>
+          </div>
+          <a class="add-link" href="#contact">Enquire about this piece</a>
+        </article>
+      </div>
+    </section>
+
+    <section class="story-section" id="our-story">
+      <div class="story-image" role="img" aria-label="Artwork displayed in a thoughtfully decorated home"></div>
+      <div class="story-content">
+        <p class="eyebrow">From our hands to your home</p>
+        <h2>Every mark tells a story.</h2>
+        <p>
+          We shape metal into art with character—celebrating its strength,
+          texture, and natural warmth. Each piece is made with care, so no
+          two works are exactly alike.
+        </p>
+        <a class="button button-outline" href="#contact">Get to know our studio</a>
+      </div>
+    </section>
+
+    <section class="contact-section" id="contact">
+      <p class="eyebrow">Have a question or custom idea?</p>
+      <h2>Let’s make something that feels like you.</h2>
+      <p>Ask us about a piece, shipping, or a custom metal artwork commission.</p>
+      <a class="button button-light" href="mailto:hello@metalcanvas.com">Contact the studio</a>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <a class="logo" href="#">METAL<span>CANVAS</span></a>
+    <p>© 2025 Metal Canvas. Art shaped by hand.</p>
+    <div class="footer-links">
+      <a href="#shop">Shop</a>
+      <a href="#our-story">Our story</a>
+      <a href="mailto:hello@metalcanvas.com">Email us</a>
+    </div>
+  </footer>
 </body>
 </html>
