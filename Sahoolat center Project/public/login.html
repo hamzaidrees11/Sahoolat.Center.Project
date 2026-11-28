@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Login — Sahoolat Center</title>
+    <link rel="stylesheet" href="/css/tokens.css">
+    <link rel="stylesheet" href="/css/style.css">
+    <script src="/js/app.js" defer></script>
+  </head>
+  <body class="auth-page">
+    <main class="auth-main container">
+      <section class="card auth-card" aria-labelledby="login-title">
+        <h1 id="login-title">Welcome back</h1>
+        <p class="auth-intro">Log in to your Sahoolat Center account.</p>
+        <form>
+          <div class="form-group">
+            <label for="cnic">CNIC</label>
+            <input class="input" id="cnic" name="cnic" type="text" inputmode="numeric" autocomplete="username" placeholder="3520212345671" pattern="[0-9]{13}" maxlength="13" minlength="13" required>
+          </div>
+          <div class="form-group">
+            <label for="password">Password</label>
+            <input class="input" id="password" name="password" type="password" autocomplete="current-password" required>
+          </div>
+          <button class="btn btn-primary auth-submit" type="submit">Login</button>
+        </form>
+        <p class="auth-switch">New to Sahoolat Center? <a class="text-link" href="/register.html">Create an account</a></p>
+      </section>
+    </main>
+    <footer class="site-footer">
+      <p>Sahoolat Center — FYP Prototype</p>
+    </footer>
+  </body>
+</html>

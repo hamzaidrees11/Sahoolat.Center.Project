@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Dashboard — Sahoolat Center</title>
+    <link rel="stylesheet" href="/css/tokens.css">
+    <link rel="stylesheet" href="/css/style.css">
+    <script src="/js/app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" id="dashboard-sidebar" aria-label="Dashboard navigation" aria-hidden="false">
+        <a class="sidebar-brand" href="/dashboard.html">Sahoolat Center</a>
+        <nav class="sidebar-nav">
+          <a href="/dashboard.html" aria-current="page">Dashboard</a>
+          <a href="#">Search Land</a>
+          <a href="#">My Lands</a>
+          <a href="#">Buy Fard</a>
+          <a href="#">Applications</a>
+          <a href="#">My Smart Card</a>
+        </nav>
+      </aside>
+
+      <header class="app-topbar">
+        <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Open dashboard menu" aria-controls="dashboard-sidebar" aria-expanded="false">☰</button>
+        <span class="topbar-title">Sahoolat Center</span>
+        <div class="topbar-actions">
+          <span class="badge">Citizen</span>
+          <a class="logout-link" href="/login.html">Logout</a>
+        </div>
+      </header>
+
+      <button class="sidebar-overlay" id="sidebar-overlay" type="button" aria-label="Close dashboard menu" aria-hidden="true" tabindex="-1"></button>
+
+      <main class="app-main">
+        <div class="dashboard-content">
+          <h1 class="dashboard-heading">Welcome to your dashboard</h1>
+          <p class="dashboard-lead">Here is an overview of your land services.</p>
+
+          <section class="grid-3" aria-label="Account overview">
+            <article class="card stat-card">
+              <p>My Parcels</p>
+              <strong>0</strong>
+            </article>
+            <article class="card stat-card">
+              <p>Pending Applications</p>
+              <strong>0</strong>
+            </article>
+            <article class="card stat-card">
+              <p>Issued Fards</p>
+              <strong>0</strong>
+            </article>
+          </section>
+
+          <section class="empty-state" aria-labelledby="empty-title">
+            <h2 id="empty-title">Your activity will appear here</h2>
+            <p>You do not have any land records or applications to display yet.</p>
+          </section>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

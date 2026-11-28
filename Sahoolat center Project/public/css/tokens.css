@@ -1,0 +1,43 @@
+:root {
+  --primary: #0B6E4F;
+  --primary-dark: #084C36;
+  --accent: #C9A227;
+  --bg: #F5F7F6;
+  --surface: #FFFFFF;
+  --text: #1F2933;
+  --muted: #52606D;
+  --border: #D5DDD9;
+  --danger: #C62828;
+  --success: #2E7D32;
+  --radius: 8px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
