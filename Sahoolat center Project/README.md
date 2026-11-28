@@ -2,7 +2,7 @@
 
 A beginner-friendly Node.js and Express starter for Sahoolat Center.
 The website uses plain HTML, custom CSS, and vanilla JavaScript.
-MySQL dependencies and environment placeholders are ready for future development.
+The app connects to MySQL 8 for its core schema and demo data.
 
 ## Folder structure
 
@@ -19,7 +19,12 @@ MySQL dependencies and environment placeholders are ready for future development
 
 ```bash
 npm install
+npm run db:setup
 npm run dev
 ```
 
-Open `http://localhost:3000` in your browser. The health endpoint is at `http://localhost:3000/health`.
+Set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASS` in `.env` first.
+The setup command creates the database and rebuilds its demo tables, so running
+it again will replace the existing contents. Demo accounts use the password
+`Password123`. Check the app at `http://localhost:3000`; database health is
+available at `http://localhost:3000/health/db`.
