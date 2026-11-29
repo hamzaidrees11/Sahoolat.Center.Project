@@ -1308,3 +1308,160 @@
     align-items: center;
   }
 }
+
+.officer-lookup,
+.fard-wizard,
+.success-card,
+.challan-box,
+.duplicate-banner,
+.revoked-warning {
+  min-width: 0;
+}
+
+.lookup-controls,
+.fard-form-grid,
+.receipt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.lookup-controls .input,
+.fard-form-grid .form-group {
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+
+.wizard-step {
+  margin-bottom: 1.25rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.wizard-step:last-child {
+  border-bottom: 0;
+}
+
+.fee-preview,
+.duplicate-banner,
+.challan-box,
+.success-card,
+.revoked-warning {
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.duplicate-banner {
+  border-color: #C9A227;
+  background: #FFF8DB;
+}
+
+.challan-box {
+  border: 2px solid var(--primary);
+  background: #F3FAF7;
+}
+
+.challan-details,
+.receipt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+
+.challan-details > div,
+.receipt-grid > div {
+  min-width: 0;
+  padding: 0.75rem;
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.challan-details dt,
+.receipt-grid dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.challan-details dd,
+.receipt-grid dd {
+  margin: 0.25rem 0 0;
+  font-weight: 700;
+}
+
+.success-card {
+  border: 2px solid var(--success);
+  background: #F3FAF4;
+}
+
+.receipt-actions {
+  align-items: center;
+}
+
+.badge-revoked {
+  background: #A50000;
+  color: #FFFFFF;
+}
+
+.revoked-warning {
+  border: 2px solid #A50000;
+  background: #FDECEC;
+  color: #7A0000;
+  font-weight: 700;
+}
+
+.copy-button {
+  margin-bottom: 0.5rem;
+}
+
+@media (max-width: 560px) {
+  .challan-details,
+  .receipt-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lookup-controls,
+  .fard-form-grid,
+  .receipt-actions {
+    flex-direction: column;
+  }
+
+  .lookup-controls .btn,
+  .receipt-actions .btn,
+  .receipt-actions a {
+    width: 100%;
+  }
+
+  .table-wrap table {
+    min-width: 620px;
+  }
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  .success-card,
+  .success-card * {
+    visibility: visible;
+  }
+
+  .success-card {
+    position: absolute;
+    inset: 1rem;
+    border: 2px solid #111827;
+  }
+
+  .receipt-actions {
+    display: none;
+  }
+
+  .receipt-validity {
+    display: none;
+  }
+}

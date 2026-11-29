@@ -98,7 +98,15 @@ if (myLandsShell) {
     historyButton.className = 'btn btn-outline';
     historyButton.textContent = 'View Ownership History';
     historyButton.dataset.historyId = parcel.id;
-    card.append(title, details, status, historyButton);
+    card.append(title, details, status);
+    if (isCurrent && String(parcel.status).toLowerCase() === 'active') {
+      const fardLink = document.createElement('a');
+      fardLink.href = `/fard.html?land_id=${encodeURIComponent(parcel.id)}`;
+      fardLink.className = 'btn btn-primary';
+      fardLink.textContent = 'Get Fard';
+      card.appendChild(fardLink);
+    }
+    card.appendChild(historyButton);
     return card;
   }
 

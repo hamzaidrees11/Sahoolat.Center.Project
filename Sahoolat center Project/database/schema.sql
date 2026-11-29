@@ -148,3 +148,56 @@ CREATE TRIGGER trg_audit_no_delete
 BEFORE DELETE ON audit_logs
 FOR EACH ROW
 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'audit_logs is insert-only';
+
+CREATE TABLE payments (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  land_record_id INT NOT NULL,
+  requester_user_id INT NOT NULL,
+  requester_cnic CHAR(13) NOT NULL,
+  purpose VARCHAR(30) NOT NULL,
+  psid VARCHAR(20) NOT NULL UNIQUE,
+  fee_amount DECIMAL(10,2) NOT NULL,
+  treasury_head VARCHAR(160) NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'UNPAID',
+  payment_channel VARCHAR(40) NULL,
+  bank_ref VARCHAR(40) NULL,
+  paid_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_payments_land_record (land_record_id),
+  KEY idx_payments_requester (requester_user_id),
+  CONSTRAINT fk_payments_land_record
+    FOREIGN KEY (land_record_id) REFERENCES land_records (id)
+    ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_payments_requester
+    FOREIGN KEY (requester_user_id) REFERENCES users (id)
+    ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE fards (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  land_record_id INT NOT NULL,
+  payment_id INT NOT NULL UNIQUE,
+  requester_user_id INT NOT NULL,
+  doc_id VARCHAR(30) NOT NULL UNIQUE,
+  purpose VARCHAR(30) NOT NULL,
+  fee_amount DECIMAL(10,2) NOT NULL,
+  treasury_head VARCHAR(160) NOT NULL,
+  psid VARCHAR(20) NOT NULL,
+  bank_ref VARCHAR(40) NOT NULL,
+  payment_channel VARCHAR(40) NOT NULL,
+  file_path VARCHAR(500) NOT NULL,
+  sha256_hash CHAR(64) NOT NULL,
+  issued_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  valid_until DATETIME NOT NULL,
+  KEY idx_fards_land_record (land_record_id),
+  KEY idx_fards_requester (requester_user_id),
+  CONSTRAINT fk_fards_land_record
+    FOREIGN KEY (land_record_id) REFERENCES land_records (id)
+    ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_fards_payment
+    FOREIGN KEY (payment_id) REFERENCES payments (id)
+    ON UPDATE CASCADE ON DELETE RESTRICT,
+  CONSTRAINT fk_fards_requester
+    FOREIGN KEY (requester_user_id) REFERENCES users (id)
+    ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

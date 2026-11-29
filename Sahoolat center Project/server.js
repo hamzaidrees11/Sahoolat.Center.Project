@@ -6,6 +6,8 @@ const path = require('path');
 const { pool } = require('./config/db');
 const authRoutes = require('./routes/auth');
 const landRoutes = require('./routes/lands');
+const fardRoutes = require('./routes/fards');
+const verifyRoutes = require('./routes/verify');
 const { requireAuth, requireRole } = require('./middleware/auth');
 
 const app = express();
@@ -50,11 +52,13 @@ app.use((req, res, next) => {
     '/smart-card.html',
     '/search-land.html',
     '/my-lands.html',
+    '/fard.html',
   ];
   const protectedPage = protectedPages.includes(req.path);
   const authRoute = req.path === '/api/auth' || req.path.startsWith('/api/auth/');
   const landRoute = req.path === '/api/lands' || req.path.startsWith('/api/lands/');
-  if (protectedPage || authRoute || landRoute) {
+  const fardRoute = req.path === '/api/fards' || req.path.startsWith('/api/fards/');
+  if (protectedPage || authRoute || landRoute || fardRoute) {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Pragma', 'no-cache');
     res.set('Expires', '0');
@@ -63,6 +67,8 @@ app.use((req, res, next) => {
 });
 app.use('/api/auth', authRoutes);
 app.use('/api/lands', landRoutes);
+app.use('/api/fards', fardRoutes);
+app.use('/api/verify', verifyRoutes);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });

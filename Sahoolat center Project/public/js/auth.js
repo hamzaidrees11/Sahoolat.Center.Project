@@ -176,11 +176,12 @@ window.roleMenus = {
   Citizen: [
     { label: 'Search Land', href: '/search-land.html' },
     { label: 'My Lands', href: '/my-lands.html' },
-    { label: 'Buy Fard', href: '#' },
+    { label: 'Buy Fard', href: '/fard.html' },
     { label: 'Applications', href: '#' },
     { label: 'My Smart Card', href: '/smart-card.html' },
   ],
   'Counter Officer': [
+    { label: 'Fard Services', href: '/fard.html' },
     { label: 'Applications', href: '#' },
     { label: 'Search Land', href: '/search-land.html' },
     { label: 'Verify Documents', href: '/verify.html' },
@@ -194,6 +195,7 @@ window.roleMenus = {
     { label: 'Field Reports', href: '#' },
   ],
   Tehsildar: [
+    { label: 'Fard Services', href: '/fard.html' },
     { label: 'Review Applications', href: '#' },
     { label: 'Search Land', href: '/search-land.html' },
     { label: 'Land Records', href: '#' },
@@ -208,6 +210,7 @@ window.roleMenus = {
     { label: 'Scan Smart Card', href: '/smart-card.html' },
   ],
   Admin: [
+    { label: 'Fard Services', href: '/fard.html' },
     { label: 'User Management', href: '#' },
     { label: 'Search Land', href: '/search-land.html' },
     { label: 'Role Management', href: '#' },

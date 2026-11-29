@@ -2,12 +2,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
+const { randomBytes, webcrypto } = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const { pool } = require('../config/db');
 const { formatArea, maskCnic } = require('../routes/lands');
 const { requireAuth } = require('../middleware/auth');
+const { getFardFilePath, resolveFardFilePath } = require('../utils/fardPdf');
 
 const root = path.resolve(__dirname, '..');
 const demoCitizens = {
@@ -15,6 +17,7 @@ const demoCitizens = {
 };
 const temporaryCnics = new Set();
 const temporaryParcelIds = new Set();
+const generatedFardFiles = new Set();
 let appProcess;
 let baseUrl;
 
@@ -125,21 +128,48 @@ async function cleanupTemporaryUsers() {
 }
 
 async function cleanupTemporaryParcels() {
+  for (const filePath of generatedFardFiles) {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  }
+  generatedFardFiles.clear();
   for (const id of temporaryParcelIds) {
+    const [fardFiles] = await pool.execute(
+      'SELECT file_path FROM fards WHERE land_record_id = ?',
+      [id]
+    );
+    for (const fardFile of fardFiles) {
+      if (typeof fardFile.file_path === 'string' && fs.existsSync(fardFile.file_path)) {
+        fs.unlinkSync(fardFile.file_path);
+      }
+    }
+    await pool.execute(
+      `DELETE f FROM fards f
+       JOIN payments p ON p.id = f.payment_id
+       WHERE f.land_record_id = ?`,
+      [id]
+    );
+    await pool.execute('DELETE FROM payments WHERE land_record_id = ?', [id]);
     await pool.execute('DELETE FROM land_records WHERE id = ?', [id]);
   }
   temporaryParcelIds.clear();
 }
 
-async function createParcelFixture({ ownerCnic, ownerName, isMortgaged = 0, isDisputed = 0 }) {
+async function createParcelFixture({
+  ownerCnic,
+  ownerName,
+  isMortgaged = 0,
+  isDisputed = 0,
+  areaSqft = 272.25,
+  status = 'Active',
+}) {
   const [mozas] = await pool.execute('SELECT id FROM mozas ORDER BY id LIMIT 1');
   assert.ok(mozas.length, 'a seeded moza is required for parcel fixtures');
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 100000)}`;
   const [result] = await pool.execute(
     `INSERT INTO land_records
-      (moza_id, khewat_no, khatooni_no, khasra_no, area_sqft, land_type, is_mortgaged, is_disputed)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [mozas[0].id, `QA-K-${suffix}`, `QA-KT-${suffix}`, `QA-KS-${suffix}`, 272.25, 'Residential', isMortgaged, isDisputed]
+      (moza_id, khewat_no, khatooni_no, khasra_no, area_sqft, land_type, status, is_mortgaged, is_disputed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [mozas[0].id, `QA-K-${suffix}`, `QA-KT-${suffix}`, `QA-KS-${suffix}`, areaSqft, 'Residential', status, isMortgaged, isDisputed]
   );
   temporaryParcelIds.add(result.insertId);
   await pool.execute(
@@ -155,6 +185,50 @@ async function createParcelFixture({ ownerCnic, ownerName, isMortgaged = 0, isDi
   };
 }
 
+function trackFardFile(docId) {
+  const filePath = path.join(root, 'storage', 'fards', `${docId}.pdf`);
+  generatedFardFiles.add(filePath);
+  return filePath;
+}
+
+function extractPdfText(buffer) {
+  const source = buffer.toString('latin1');
+  const textParts = [];
+  const streamMarker = '\nstream\n';
+  let position = 0;
+  while ((position = source.indexOf(streamMarker, position)) !== -1) {
+    const streamStart = position + streamMarker.length;
+    const streamEnd = source.indexOf('\nendstream', streamStart);
+    if (streamEnd === -1) break;
+    const dictionaryStart = source.lastIndexOf('<<', position);
+    const dictionary = source.slice(dictionaryStart, position);
+    if (!dictionary.includes('/Subtype /Image')) {
+      const content = source.slice(streamStart, streamEnd);
+      for (const match of content.matchAll(/<([0-9A-Fa-f]{2,})>/g)) {
+        textParts.push(Buffer.from(match[1], 'hex').toString('latin1'));
+      }
+    }
+    position = streamEnd + '\nendstream'.length;
+  }
+  return textParts.join('');
+}
+
+async function generateChallan(session, parcelId, purpose, forceNew = true) {
+  return requestJson('/api/fards/challan', {
+    method: 'POST',
+    headers: { ...session.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ land_record_id: parcelId, purpose, force_new: forceNew }),
+  });
+}
+
+async function completePayment(session, psid, channel) {
+  return requestJson('/api/fards/1bill-callback', {
+    method: 'POST',
+    headers: { ...session.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ psid, channel }),
+  });
+}
+
 test.before(async () => {
   const started = await startServer();
   appProcess = started.child;
@@ -168,7 +242,7 @@ test.after(async () => {
   await pool.end();
 });
 
-test('WB-01 route and config SQL queries use bound parameters', () => {
+test('WB5-01 and WB-01 route and config SQL queries use bound parameters', () => {
   for (const directory of ['routes', 'config']) {
     const stack = [path.join(root, directory)];
     while (stack.length) {
@@ -181,14 +255,29 @@ test('WB-01 route and config SQL queries use bound parameters', () => {
         }
         if (!file.endsWith('.js')) continue;
         const source = fs.readFileSync(file, 'utf8');
-        for (const match of source.matchAll(/(?:pool|connection)\.(?:execute|query)\s*\(/g)) {
+        for (const match of source.matchAll(/\b(?:pool|connection|conn)\.(?:execute|query)\s*\(/g)) {
           const call = source.slice(match.index, match.index + 700);
-          assert.doesNotMatch(call, /(?:\$\{(?:req|body|input|value)|\+\s*(?:req|body|input|value)\.)/,
+          assert.doesNotMatch(
+            call,
+            /(?:\$\{\s*(?:req\.(?:body|query|params)|body|query|params|user|input|value)\b|\+\s*(?:req\.(?:body|query|params)|body|query|params|user|input|value)\b)/,
             `${path.relative(root, file)} interpolates request data into a SQL call`);
         }
       }
     }
   }
+});
+
+test('WB5-02 generated and database Fard paths are contained in private storage', () => {
+  const expectedDirectory = path.resolve(root, 'storage', 'fards');
+  const generatedPath = getFardFilePath('FARD-2026-123456');
+  assert.equal(path.dirname(generatedPath), expectedDirectory);
+  assert.equal(resolveFardFilePath(generatedPath), generatedPath);
+  assert.throws(() => getFardFilePath('../../.env'), /Invalid Fard Document ID/);
+  assert.throws(() => resolveFardFilePath(path.resolve(root, '.env')), /outside private storage/);
+  assert.throws(
+    () => resolveFardFilePath(path.join(expectedDirectory, 'nested', 'document.pdf')),
+    /outside private storage/
+  );
 });
 
 test('WB-02 server serves only public files and keeps application layers modular', () => {
@@ -204,13 +293,29 @@ test('WB-02 server serves only public files and keeps application layers modular
   ]) assert.ok(fs.existsSync(path.join(root, file)), `${file} should exist`);
 });
 
-test('WB-03 and UX-05 verify git hygiene and no external CDN tags', () => {
-  for (const ignoredPath of ['.env', 'node_modules']) {
+test('WB-03, WB5-03 and UX5-05 verify Git/storage hygiene and zero external CDN tags', () => {
+  for (const ignoredPath of [
+    '.env',
+    'node_modules',
+    'storage/fards/__wb5-ignore-probe__.pdf',
+  ]) {
     const ignored = spawnSync('git', ['check-ignore', '-q', ignoredPath], { cwd: root });
     assert.equal(ignored.status, 0, `${ignoredPath} should be ignored`);
     const tracked = spawnSync('git', ['ls-files', '--error-unmatch', ignoredPath], { cwd: root });
     assert.notEqual(tracked.status, 0, `${ignoredPath} must not be tracked`);
   }
+  const trackedFardFiles = spawnSync('git', ['ls-files', '--', 'storage/fards'], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.equal(trackedFardFiles.status, 0);
+  assert.equal(trackedFardFiles.stdout.trim(), '', 'private Fard PDFs must not be tracked');
+  const stagedFardFiles = spawnSync('git', ['diff', '--cached', '--name-only', '--', 'storage/fards'], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.equal(stagedFardFiles.status, 0);
+  assert.equal(stagedFardFiles.stdout.trim(), '', 'private Fard PDFs must not be staged');
 
   const example = fs.readFileSync(path.join(root, '.env.example'), 'utf8');
   for (const line of example.split(/\r?\n/)) {
@@ -232,7 +337,8 @@ test('WB-03 and UX-05 verify git hygiene and no external CDN tags', () => {
       if (entry.isDirectory()) stack.push(file);
       else if (/\.(html|js|css)$/.test(file)) {
         const source = fs.readFileSync(file, 'utf8');
-        assert.doesNotMatch(source, /<(?:script|link)\b[^>]+(?:src|href)=["']https?:\/\//i,
+        const resourceTags = source.match(/<(?:script|link)\b[^>]*>/gi) || [];
+        assert.doesNotMatch(resourceTags.join('\n'), /\b(?:src|href)\s*=\s*["']?(?:https?:)?\/\//i,
           `${path.relative(root, file)} references an external CDN`);
       }
     }
@@ -1041,6 +1147,96 @@ test('UX-01 land API requests complete below 500ms', async () => {
   }
 });
 
+test('UX5-01 Fard challan, verification, PDF download, and payment meet latency targets', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const measure = async (operation) => {
+    const started = process.hrtime.bigint();
+    const result = await operation();
+    return {
+      result,
+      elapsedMs: Number(process.hrtime.bigint() - started) / 1e6,
+    };
+  };
+
+  const challan = await measure(() => generateChallan(citizen, fixture.id, 'Personal Record'));
+  assert.equal(challan.result.response.status, 201, JSON.stringify(challan.result.body));
+  assert.ok(challan.elapsedMs < 500, `challan took ${challan.elapsedMs.toFixed(1)}ms`);
+
+  const payment = await measure(() => completePayment(
+    citizen,
+    challan.result.body.challan.psid,
+    'JazzCash'
+  ));
+  assert.equal(payment.result.response.status, 201, JSON.stringify(payment.result.body));
+  assert.ok(payment.elapsedMs < 2000, `payment/PDF generation took ${payment.elapsedMs.toFixed(1)}ms`);
+  trackFardFile(payment.result.body.fard.doc_id);
+
+  const verify = await measure(() => requestJson(
+    `/api/verify/${encodeURIComponent(payment.result.body.fard.doc_id)}`
+  ));
+  assert.equal(verify.result.response.status, 200, JSON.stringify(verify.result.body));
+  assert.ok(verify.elapsedMs < 500, `verification took ${verify.elapsedMs.toFixed(1)}ms`);
+
+  const download = await measure(async () => {
+    const response = await fetch(
+      `${baseUrl}/api/fards/${encodeURIComponent(payment.result.body.fard.doc_id)}/download`,
+      { headers: citizen.headers }
+    );
+    const buffer = Buffer.from(await response.arrayBuffer());
+    return { response, buffer };
+  });
+  assert.equal(download.result.response.status, 200);
+  assert.match(download.result.response.headers.get('content-type'), /application\/pdf/i);
+  assert.ok(download.result.buffer.length > 0);
+  assert.ok(download.elapsedMs < 500, `PDF download took ${download.elapsedMs.toFixed(1)}ms`);
+});
+
+test('UX5-02 Fard action buttons show loading state and restore after requests', () => {
+  const source = fs.readFileSync(path.join(root, 'public', 'js', 'fard.js'), 'utf8');
+  assert.match(source, /generateButton\.disabled = true;[\s\S]*?generateButton\.textContent = 'Generating challan\.\.\.'/);
+  assert.match(source, /finally\s*\{[\s\S]*?generateButton\.textContent = generateButtonLabel;[\s\S]*?updatePreview\(\);/);
+  assert.match(source, /confirmButton\.disabled = true;[\s\S]*?confirmButton\.textContent = 'Confirming payment\.\.\.'/);
+  assert.match(source, /finally\s*\{[\s\S]*?confirmButton\.textContent = confirmButtonLabel;[\s\S]*?confirmButton\.disabled = false;/);
+});
+
+test('UX5-03 print mode shows only the complete Treasury Receipt', () => {
+  const html = fs.readFileSync(path.join(root, 'public', 'fard.html'), 'utf8');
+  const script = fs.readFileSync(path.join(root, 'public', 'js', 'fard.js'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'public', 'css', 'style.css'), 'utf8');
+  for (const id of [
+    'success-doc-id',
+    'success-bank-ref',
+    'success-psid',
+    'success-fee',
+    'success-treasury',
+  ]) assert.match(html, new RegExp(`id="${id}"`));
+  assert.match(script, /success-fee[\s\S]*?data\.payment\.fee_amount/);
+  assert.match(script, /success-treasury[\s\S]*?data\.payment\.treasury_head/);
+  const printRules = css.match(/@media print\s*\{([\s\S]*?)\n\}/);
+  assert.ok(printRules, 'print stylesheet should exist');
+  assert.match(printRules[1], /body \*[\s\S]*?visibility:\s*hidden/);
+  assert.match(printRules[1], /\.success-card,[\s\S]*?visibility:\s*visible/);
+  assert.match(printRules[1], /\.receipt-actions\s*\{\s*display:\s*none;/);
+  assert.match(printRules[1], /\.receipt-validity\s*\{\s*display:\s*none;/);
+});
+
+test('UX5-04 v0.5 pages define mobile layout and horizontally scrollable tables', () => {
+  const css = fs.readFileSync(path.join(root, 'public', 'css', 'style.css'), 'utf8');
+  const appJs = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+  assert.match(css, /\.table-wrap\s*\{[^}]*overflow-x:\s*auto/s);
+  assert.match(css, /@media\s*\(max-width:\s*767px\)/);
+  assert.match(appJs, /menuToggle\.addEventListener\('click'/);
+  for (const page of ['fard.html', 'my-lands.html', 'dashboard.html', 'verify.html']) {
+    const html = fs.readFileSync(path.join(root, 'public', page), 'utf8');
+    assert.match(html, /name="viewport"[^>]+width=device-width/);
+    assert.match(html, /\/css\/style\.css/);
+  }
+});
+
 test('E2E-01 public landing and document verification journey', async () => {
   const landing = await fetch(`${baseUrl}/`);
   assert.equal(landing.status, 200);
@@ -1179,6 +1375,1323 @@ test('UX-04 history modal and UX-03 mobile menu behavior are wired in frontend s
   assert.match(appSource, /aria-expanded/);
 });
 
+test('V05-01 1Bill challan and callback issue a private live Fard once', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const [before] = await pool.execute(
+    'SELECT COUNT(*) AS count FROM fards WHERE land_record_id = ?',
+    [fixture.id]
+  );
+
+  const challan = await requestJson('/api/fards/challan', {
+    method: 'POST',
+    headers: { ...citizen.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ land_record_id: fixture.id, purpose: 'Personal Record', force_new: true }),
+  });
+  assert.equal(challan.response.status, 201, JSON.stringify(challan.body));
+  assert.equal(challan.body.challan.status, 'UNPAID');
+  const [unpaid] = await pool.execute(
+    'SELECT status FROM payments WHERE psid = ?',
+    [challan.body.challan.psid]
+  );
+  assert.equal(unpaid[0].status, 'UNPAID');
+  const [afterChallan] = await pool.execute(
+    'SELECT COUNT(*) AS count FROM fards WHERE land_record_id = ?',
+    [fixture.id]
+  );
+  assert.equal(Number(afterChallan[0].count), Number(before[0].count));
+
+  const callback = await requestJson('/api/fards/1bill-callback', {
+    method: 'POST',
+    headers: { ...citizen.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ psid: challan.body.challan.psid, channel: 'JazzCash' }),
+  });
+  assert.equal(callback.response.status, 201, JSON.stringify(callback.body));
+  assert.equal(callback.body.payment.status, 'PAID');
+  assert.ok(callback.body.fard.doc_id);
+  assert.ok(fs.existsSync(trackFardFile(callback.body.fard.doc_id)));
+
+  const second = await requestJson('/api/fards/1bill-callback', {
+    method: 'POST',
+    headers: { ...citizen.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ psid: challan.body.challan.psid, channel: 'JazzCash' }),
+  });
+  assert.equal(second.response.status, 409);
+
+  const verify = await requestJson(`/api/verify/${encodeURIComponent(callback.body.fard.doc_id)}`);
+  assert.equal(verify.response.status, 200);
+  assert.equal(verify.body.sha256_hash, callback.body.fard.sha256_hash);
+});
+
+test('V05-02 sale revocation, payment fraud guard, and disk integrity are enforced', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const blocked = await requestJson('/api/fards/challan', {
+    method: 'POST',
+    headers: { ...citizen.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ land_record_id: fixture.id, purpose: 'Sale / Registry', force_new: true }),
+  });
+  assert.equal(blocked.response.status, 201);
+
+  await pool.execute('UPDATE land_records SET is_disputed = 1 WHERE id = ?', [fixture.id]);
+  const rejected = await requestJson('/api/fards/1bill-callback', {
+    method: 'POST',
+    headers: { ...citizen.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ psid: blocked.body.challan.psid, channel: 'Easypaisa' }),
+  });
+  assert.equal(rejected.response.status, 400);
+
+  await pool.execute('UPDATE land_records SET is_disputed = 0 WHERE id = ?', [fixture.id]);
+  const personal = await requestJson('/api/fards/challan', {
+    method: 'POST',
+    headers: { ...citizen.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ land_record_id: fixture.id, purpose: 'Personal Record', force_new: true }),
+  });
+  assert.equal(personal.response.status, 201);
+  const issued = await requestJson('/api/fards/1bill-callback', {
+    method: 'POST',
+    headers: { ...citizen.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ psid: personal.body.challan.psid, channel: 'HBL / Banking App' }),
+  });
+  assert.equal(issued.response.status, 201);
+  trackFardFile(issued.body.fard.doc_id);
+
+  await pool.execute(
+    'UPDATE land_records SET status = ?, is_disputed = 1 WHERE id = ?',
+    ['Locked', fixture.id]
+  );
+  const saleFixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  await pool.execute('UPDATE land_records SET status = ? WHERE id = ?', ['Active', fixture.id]);
+  const saleChallan = await requestJson('/api/fards/challan', {
+    method: 'POST',
+    headers: { ...citizen.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ land_record_id: saleFixture.id, purpose: 'Sale / Registry', force_new: true }),
+  });
+  assert.equal(saleChallan.response.status, 201);
+  const saleIssued = await requestJson('/api/fards/1bill-callback', {
+    method: 'POST',
+    headers: { ...citizen.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ psid: saleChallan.body.challan.psid, channel: 'NBP Counter' }),
+  });
+  assert.equal(saleIssued.response.status, 201);
+  trackFardFile(saleIssued.body.fard.doc_id);
+  await pool.execute('UPDATE land_records SET is_disputed = 1 WHERE id = ?', [saleFixture.id]);
+  const liveVerify = await requestJson(`/api/verify/${encodeURIComponent(saleIssued.body.fard.doc_id)}`);
+  assert.equal(liveVerify.response.status, 200);
+  assert.equal(liveVerify.body.status, 'Revoked');
+  assert.match(liveVerify.body.revocation_reason, /Do NOT proceed/i);
+
+  const filePath = path.join(root, 'storage', 'fards', `${saleIssued.body.fard.doc_id}.pdf`);
+  const original = fs.readFileSync(filePath);
+  fs.writeFileSync(filePath, Buffer.from(original.toString('binary') + 'X', 'binary'));
+  const tampered = await requestJson(
+    `/api/fards/${encodeURIComponent(saleIssued.body.fard.doc_id)}/download`,
+    { headers: citizen.headers }
+  );
+  assert.equal(tampered.response.status, 500);
+  fs.writeFileSync(filePath, original);
+});
+
+test('F5-01 active owned parcels link to preselected Fard flow', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const lands = await requestJson('/api/lands/my', { headers: citizen.headers });
+  assert.ok(lands.body.current_parcels.some((parcel) =>
+    parcel.id === fixture.id && String(parcel.status).toLowerCase() === 'active'
+  ));
+  const html = fs.readFileSync(path.join(root, 'public', 'my-lands.html'), 'utf8');
+  const myLandsJs = fs.readFileSync(path.join(root, 'public', 'js', 'my-lands.js'), 'utf8');
+  const fardJs = fs.readFileSync(path.join(root, 'public', 'js', 'fard.js'), 'utf8');
+  const fardHtml = fs.readFileSync(path.join(root, 'public', 'fard.html'), 'utf8');
+  assert.match(html, /\/js\/my-lands\.js/);
+  assert.match(myLandsJs, /fardLink\.href = `\/fard\.html\?land_id=\$\{encodeURIComponent\(parcel\.id\)\}`/);
+  assert.match(myLandsJs, /fardLink\.textContent = 'Get Fard'/);
+  assert.match(fardJs, /new URLSearchParams\(window\.location\.search\)\.get\('land_id'\)/);
+  assert.match(fardJs, /parcelSelect\.value = existing/);
+  assert.match(fardJs, /updatePreview\(\)/);
+  assert.match(fardHtml, /id="fee-preview"/);
+});
+
+test('F5-02 server fees and validity match all three purposes and UI preview', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const cases = [
+    { purpose: 'Personal Record', fee: 500, days: 30 },
+    { purpose: 'Sale / Registry', fee: 1000, days: 15 },
+    { purpose: 'Loan / Bank', fee: 1000, days: 15 },
+  ];
+  const psids = new Set();
+  for (const item of cases) {
+    const fixture = await createParcelFixture({
+      ownerCnic: demoCitizens.landowner.cnic,
+      ownerName: 'Ayesha Khan',
+    });
+    const challan = await generateChallan(citizen, fixture.id, item.purpose);
+    assert.equal(challan.response.status, 201, JSON.stringify(challan.body));
+    assert.equal(challan.body.challan.fee_amount, item.fee);
+    assert.ok(!psids.has(challan.body.challan.psid), 'each purpose should receive a unique PSID');
+    psids.add(challan.body.challan.psid);
+    const issued = await completePayment(citizen, challan.body.challan.psid, 'JazzCash');
+    assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+    trackFardFile(issued.body.fard.doc_id);
+    const [durations] = await pool.execute(
+      `SELECT TIMESTAMPDIFF(SECOND, issued_at, valid_until) AS validity_seconds
+       FROM fards WHERE doc_id = ?`,
+      [issued.body.fard.doc_id]
+    );
+    assert.ok(
+      Math.abs(Number(durations[0].validity_seconds) - item.days * 24 * 60 * 60) <= 1,
+      `${item.purpose} validity should be ${item.days} days`
+    );
+  }
+
+  const ui = fs.readFileSync(path.join(root, 'public', 'js', 'fard.js'), 'utf8');
+  assert.match(ui, /purpose === 'Personal Record'[\s\S]*?fee: 500, days: 30/);
+  assert.match(ui, /fee: 1000, days: 15/);
+  assert.match(ui, /Fee: Rs\.\s*\$\{rules\.fee\.toLocaleString/);
+  const purposeOptions = fs.readFileSync(path.join(root, 'public', 'fard.html'), 'utf8');
+  for (const item of cases) assert.ok(purposeOptions.includes(item.purpose));
+});
+
+test('F5-03 unpaid PSID is unique, has server treasury, and creates no Fard or PDF', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const directory = path.join(root, 'storage', 'fards');
+  const filesBefore = new Set(fs.existsSync(directory)
+    ? fs.readdirSync(directory).filter((name) => name.endsWith('.pdf'))
+    : []);
+
+  const first = await generateChallan(citizen, fixture.id, 'Personal Record');
+  assert.equal(first.response.status, 201, JSON.stringify(first.body));
+  assert.equal(first.body.challan.status, 'UNPAID');
+  assert.equal(
+    first.body.challan.treasury_head,
+    'KP Land Revenue — NBP Demo Treasury (Head: C01201)'
+  );
+  const [paymentRows] = await pool.execute(
+    `SELECT status, psid, fee_amount, treasury_head
+     FROM payments WHERE id = ?`,
+    [first.body.challan.payment_id]
+  );
+  assert.equal(paymentRows[0].status, 'UNPAID');
+  assert.equal(paymentRows[0].psid, first.body.challan.psid);
+  assert.equal(Number(paymentRows[0].fee_amount), 500);
+  const [duplicatePsid] = await pool.execute(
+    'SELECT COUNT(*) AS count FROM payments WHERE psid = ?',
+    [first.body.challan.psid]
+  );
+  assert.equal(Number(duplicatePsid[0].count), 1);
+  const [fards] = await pool.execute(
+    'SELECT COUNT(*) AS count FROM fards WHERE land_record_id = ?',
+    [fixture.id]
+  );
+  assert.equal(Number(fards[0].count), 0);
+  const filesAfter = new Set(fs.existsSync(directory)
+    ? fs.readdirSync(directory).filter((name) => name.endsWith('.pdf'))
+    : []);
+  assert.deepEqual([...filesAfter].sort(), [...filesBefore].sort());
+});
+
+test('F5-04 valid payment channels mark PAID and unlock official PDF actions', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const channels = ['JazzCash', 'Easypaisa', 'HBL / Banking App', 'NBP Counter'];
+  for (const channel of channels) {
+    const fixture = await createParcelFixture({
+      ownerCnic: demoCitizens.landowner.cnic,
+      ownerName: 'Ayesha Khan',
+    });
+    const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+    assert.equal(challan.response.status, 201, JSON.stringify(challan.body));
+    const issued = await completePayment(citizen, challan.body.challan.psid, channel);
+    assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+    trackFardFile(issued.body.fard.doc_id);
+    assert.equal(issued.body.payment.psid, challan.body.challan.psid);
+    assert.equal(issued.body.payment.channel, channel);
+    assert.match(issued.body.payment.bank_ref, /^NBP-REF-\d{6}$/);
+    assert.match(issued.body.fard.doc_id, /^FARD-\d{4}-\d{6}$/);
+    const [stored] = await pool.execute(
+      `SELECT p.status, p.bank_ref, p.payment_channel, f.id AS fard_id
+       FROM payments p JOIN fards f ON f.payment_id = p.id WHERE p.psid = ?`,
+      [challan.body.challan.psid]
+    );
+    assert.equal(stored[0].status, 'PAID');
+    assert.equal(stored[0].payment_channel, channel);
+    assert.equal(stored[0].bank_ref, issued.body.payment.bank_ref);
+    assert.ok(stored[0].fard_id);
+    const pdfPath = trackFardFile(issued.body.fard.doc_id);
+    const pdf = fs.readFileSync(pdfPath);
+    assert.equal(pdf.subarray(0, 5).toString('ascii'), '%PDF-');
+    assert.ok(pdf.length > 1000);
+  }
+
+  const fardHtml = fs.readFileSync(path.join(root, 'public', 'fard.html'), 'utf8');
+  for (const action of ['download-fard', 'print-receipt', 'verify-fard']) {
+    assert.ok(fardHtml.includes(`id="${action}"`), `${action} UI action should exist`);
+  }
+  const fardJs = fs.readFileSync(path.join(root, 'public', 'js', 'fard.js'), 'utf8');
+  assert.match(fardJs, /data\.fard\.doc_id/);
+  assert.match(fardJs, /window\.print\(\)/);
+});
+
+test('F5-05 generated PDF embeds QR and required official data without full CNIC', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'QA PDF Owner',
+    areaSqft: 5989.5,
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  const issued = await completePayment(citizen, challan.body.challan.psid, 'NBP Counter');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  const pdfPath = trackFardFile(issued.body.fard.doc_id);
+  const buffer = fs.readFileSync(pdfPath);
+  const pdf = buffer.toString('latin1');
+  const pdfText = extractPdfText(buffer);
+  assert.equal(buffer.subarray(0, 5).toString('ascii'), '%PDF-');
+  assert.ok(buffer.length > 1000);
+  assert.ok(/\/Subtype\s*\/Image/.test(pdf), 'PDF should contain an embedded QR image');
+  assert.ok(/\/XObject/.test(pdf), 'PDF should reference its embedded image object');
+
+  const [locationRows] = await pool.execute(
+    `SELECT p.name AS province, d.name AS district, t.name AS tehsil, m.name AS moza
+     FROM land_records lr JOIN mozas m ON m.id = lr.moza_id
+     JOIN tehsils t ON t.id = m.tehsil_id JOIN districts d ON d.id = t.district_id
+     JOIN provinces p ON p.id = d.province_id WHERE lr.id = ?`,
+    [fixture.id]
+  );
+  const expectedText = [
+    issued.body.fard.doc_id,
+    challan.body.challan.psid,
+    issued.body.payment.bank_ref,
+    'Fee Paid: Rs. 500',
+    'KP Land Revenue',
+    'NBP Demo Treasury',
+    locationRows[0].province,
+    locationRows[0].district,
+    locationRows[0].tehsil,
+    locationRows[0].moza,
+    'Khewat No:',
+    'Khatooni No:',
+    'Khasra No:',
+    '1 Kanal, 2 Marla (5,989.5 sq ft)',
+    'QA PDF Owner',
+    '17301-*******-1',
+  ];
+  for (const text of expectedText) {
+    assert.ok(pdfText.includes(text), `PDF text should include "${text}"`);
+  }
+  assert.ok(!pdfText.includes(demoCitizens.landowner.cnic), 'PDF must not include a full CNIC');
+});
+
+test('F5-06 officers can look up, issue and audit assisted Fards', async () => {
+  const roles = [
+    { cnic: '1730412345674', role: 'Counter Officer', lookup: 'cnic' },
+    { cnic: '1730612345676', role: 'Tehsildar', lookup: 'khasra_no' },
+    { cnic: '1730812345678', role: 'Admin', lookup: 'cnic' },
+  ];
+  for (const officerAccount of roles) {
+    const officer = await login({
+      cnic: officerAccount.cnic,
+      password: 'Password123',
+      role: officerAccount.role,
+    });
+    const fixture = await createParcelFixture({
+      ownerCnic: demoCitizens.landowner.cnic,
+      ownerName: 'Ayesha Khan',
+    });
+    const lookup = officerAccount.lookup === 'cnic'
+      ? `?cnic=${encodeURIComponent(demoCitizens.landowner.cnic)}`
+      : `?khasra_no=${encodeURIComponent(fixture.khasra)}`;
+    const eligible = await requestJson(`/api/fards/eligible-parcels${lookup}`, {
+      headers: officer.headers,
+    });
+    assert.equal(eligible.response.status, 200, JSON.stringify(eligible.body));
+    assert.ok(eligible.body.parcels.some((parcel) => parcel.id === fixture.id));
+
+    const challan = await generateChallan(officer, fixture.id, 'Personal Record');
+    assert.equal(challan.response.status, 201, JSON.stringify(challan.body));
+    const issued = await completePayment(officer, challan.body.challan.psid, 'Easypaisa');
+    assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+    trackFardFile(issued.body.fard.doc_id);
+    const [auditRows] = await pool.execute(
+      `SELECT COUNT(*) AS count FROM audit_logs
+       WHERE user_id = ? AND action IN ('payment.challan_generated', 'payment.completed', 'fard.issued')`,
+      [officer.user.id]
+    );
+    assert.ok(Number(auditRows[0].count) >= 3, 'officer actions should be audited to that officer user_id');
+  }
+});
+
+test('F5-07 dashboard count and My Fards transition from pending to Active', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const statsBefore = await requestJson('/api/lands/stats', { headers: citizen.headers });
+  const pending = await generateChallan(citizen, fixture.id, 'Personal Record');
+  assert.equal(pending.response.status, 201, JSON.stringify(pending.body));
+  const minePending = await requestJson('/api/fards/my', { headers: citizen.headers });
+  assert.ok(minePending.body.pending_challans.some((item) =>
+    item.psid === pending.body.challan.psid
+  ));
+  assert.ok(!minePending.body.issued_fards.some((item) => item.psid === pending.body.challan.psid));
+
+  const issued = await completePayment(citizen, pending.body.challan.psid, 'JazzCash');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  trackFardFile(issued.body.fard.doc_id);
+  const statsAfter = await requestJson('/api/lands/stats', { headers: citizen.headers });
+  assert.equal(statsAfter.body.issued_fards, statsBefore.body.issued_fards + 1);
+  const mineIssued = await requestJson('/api/fards/my', { headers: citizen.headers });
+  assert.ok(!mineIssued.body.pending_challans.some((item) =>
+    item.psid === pending.body.challan.psid
+  ));
+  const record = mineIssued.body.issued_fards.find((item) =>
+    item.doc_id === issued.body.fard.doc_id
+  );
+  assert.ok(record);
+  assert.equal(record.status, 'Active');
+});
+
+test('F5-08 public verification returns live data and demo fallback IDs remain wired', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  const issued = await completePayment(citizen, challan.body.challan.psid, 'NBP Counter');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  trackFardFile(issued.body.fard.doc_id);
+  const live = await requestJson(`/api/verify/${encodeURIComponent(issued.body.fard.doc_id)}`);
+  assert.equal(live.response.status, 200);
+  assert.equal(live.body.status, 'Verified');
+  assert.equal(live.body.psid, challan.body.challan.psid);
+  assert.equal(live.body.sha256_hash, issued.body.fard.sha256_hash);
+
+  const verifyJs = fs.readFileSync(path.join(root, 'public', 'js', 'verify.js'), 'utf8');
+  for (const demoId of ['FARD-DEMO-VALID', 'FARD-DEMO-TAMPER', 'FARD-DEMO-EXPIRED']) {
+    assert.ok(verifyJs.includes(demoId), `${demoId} fallback should remain supported`);
+  }
+  assert.match(verifyJs, /'Verified', 'badge-verified'/);
+  assert.match(verifyJs, /'Tampered', 'badge-tampered'/);
+  assert.match(verifyJs, /'Expired', 'badge-expired'/);
+});
+
+test('PAY-01 unpaid challans cannot download a Fard or create a PDF', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const directory = path.join(root, 'storage', 'fards');
+  const filesBefore = new Set(fs.existsSync(directory)
+    ? fs.readdirSync(directory).filter((name) => name.endsWith('.pdf'))
+    : []);
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  assert.equal(challan.response.status, 201, JSON.stringify(challan.body));
+
+  const pendingIdDownload = await requestJson(
+    `/api/fards/${encodeURIComponent(challan.body.challan.psid)}/download`,
+    { headers: citizen.headers }
+  );
+  assert.ok([400, 404].includes(pendingIdDownload.response.status));
+  assert.equal(pendingIdDownload.response.headers.get('content-type').includes('application/pdf'), false);
+  const fakeDownload = await requestJson(
+    '/api/fards/FARD-2099-999999/download',
+    { headers: citizen.headers }
+  );
+  assert.equal(fakeDownload.response.status, 404);
+  assert.equal(fakeDownload.response.headers.get('content-type').includes('application/pdf'), false);
+  const filesAfter = new Set(fs.existsSync(directory)
+    ? fs.readdirSync(directory).filter((name) => name.endsWith('.pdf'))
+    : []);
+  assert.deepEqual([...filesAfter].sort(), [...filesBefore].sort());
+});
+
+test('PAY-02 challan ignores client fee, validity, and payment-status overrides', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await requestJson('/api/fards/challan', {
+    method: 'POST',
+    headers: { ...citizen.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      land_record_id: fixture.id,
+      purpose: 'Sale / Registry',
+      fee_amount: 1,
+      valid_days: 9999,
+      status: 'PAID',
+    }),
+  });
+  assert.equal(challan.response.status, 201, JSON.stringify(challan.body));
+  const [storedBeforePayment] = await pool.execute(
+    'SELECT fee_amount, status FROM payments WHERE id = ?',
+    [challan.body.challan.payment_id]
+  );
+  assert.equal(Number(storedBeforePayment[0].fee_amount), 1000);
+  assert.equal(storedBeforePayment[0].status, 'UNPAID');
+
+  const issued = await completePayment(citizen, challan.body.challan.psid, 'JazzCash');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  trackFardFile(issued.body.fard.doc_id);
+  const [storedAfterPayment] = await pool.execute(
+    `SELECT TIMESTAMPDIFF(SECOND, issued_at, valid_until) AS validity_seconds
+     FROM fards WHERE doc_id = ?`,
+    [issued.body.fard.doc_id]
+  );
+  assert.ok(
+    Math.abs(Number(storedAfterPayment[0].validity_seconds) - 15 * 24 * 60 * 60) <= 1,
+    'Sale / Registry validity must remain 15 days'
+  );
+});
+
+test('PAY-03 unpaid PSID is reused and active Fard duplicates are rejected', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const first = await generateChallan(citizen, fixture.id, 'Personal Record');
+  assert.equal(first.response.status, 201, JSON.stringify(first.body));
+  const reused = await generateChallan(citizen, fixture.id, 'Personal Record');
+  assert.equal(reused.response.status, 201, JSON.stringify(reused.body));
+  assert.equal(reused.body.reused_challan, true);
+  assert.equal(reused.body.challan.payment_id, first.body.challan.payment_id);
+  assert.equal(reused.body.challan.psid, first.body.challan.psid);
+  const [paymentRows] = await pool.execute(
+    `SELECT COUNT(*) AS count FROM payments
+     WHERE land_record_id = ? AND requester_user_id = ? AND purpose = ? AND status = 'UNPAID'`,
+    [fixture.id, citizen.user.id, 'Personal Record']
+  );
+  assert.equal(Number(paymentRows[0].count), 1);
+
+  const issued = await completePayment(citizen, first.body.challan.psid, 'Easypaisa');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  trackFardFile(issued.body.fard.doc_id);
+  const duplicate = await generateChallan(citizen, fixture.id, 'Personal Record', false);
+  assert.equal(duplicate.response.status, 409);
+  assert.equal(duplicate.body.duplicate_active, true);
+  assert.equal(duplicate.body.existing_fard.doc_id, issued.body.fard.doc_id);
+});
+
+test('PAY-04 concurrent double-click callbacks issue exactly one Fard and PDF', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  assert.equal(challan.response.status, 201, JSON.stringify(challan.body));
+  const directory = path.join(root, 'storage', 'fards');
+  const filesBefore = new Set(fs.existsSync(directory)
+    ? fs.readdirSync(directory).filter((name) => name.endsWith('.pdf'))
+    : []);
+
+  const results = await Promise.all([
+    completePayment(citizen, challan.body.challan.psid, 'JazzCash'),
+    completePayment(citizen, challan.body.challan.psid, 'JazzCash'),
+    completePayment(citizen, challan.body.challan.psid, 'JazzCash'),
+  ]);
+  const successful = results.filter((result) => result.response.status === 201);
+  const conflicts = results.filter((result) => result.response.status === 409);
+  assert.equal(successful.length, 1, JSON.stringify(results.map((result) => result.body)));
+  assert.equal(conflicts.length, 2, JSON.stringify(results.map((result) => result.body)));
+  const issued = successful[0].body;
+  trackFardFile(issued.fard.doc_id);
+  const [fards] = await pool.execute(
+    'SELECT COUNT(*) AS count FROM fards WHERE payment_id = ?',
+    [challan.body.challan.payment_id]
+  );
+  assert.equal(Number(fards[0].count), 1);
+  const filesAfter = new Set(fs.existsSync(directory)
+    ? fs.readdirSync(directory).filter((name) => name.endsWith('.pdf'))
+    : []);
+  const newFiles = [...filesAfter].filter((name) => !filesBefore.has(name));
+  assert.deepEqual(newFiles, [`${issued.fard.doc_id}.pdf`]);
+  assert.ok(fs.existsSync(trackFardFile(issued.fard.doc_id)));
+});
+
+test('PAY-05 failed Fard insert rolls back payment and deletes generated PDF', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  assert.equal(challan.response.status, 201, JSON.stringify(challan.body));
+  const directory = path.join(root, 'storage', 'fards');
+  const filesBefore = new Set(fs.existsSync(directory)
+    ? fs.readdirSync(directory).filter((name) => name.endsWith('.pdf'))
+    : []);
+  const triggerName = 'trg_qa_fail_fard_insert';
+  const routeSource = fs.readFileSync(path.join(root, 'routes', 'fards.js'), 'utf8');
+  const callbackSource = routeSource.split("router.post('/1bill-callback'")[1];
+  assert.ok(callbackSource);
+  assert.match(callbackSource, /SELECT \* FROM payments WHERE psid = \? FOR UPDATE/);
+  assert.match(callbackSource, /await conn\.rollback\(\)/);
+  assert.match(callbackSource, /fs\.unlinkSync\(resolveFardFilePath\(generatedFilePath\)\)/);
+  assert.ok(
+    callbackSource.indexOf('generatedFilePath = getFardFilePath(docId)')
+      < callbackSource.indexOf('await generateFardPdf'),
+    'expected PDF path must be tracked before generation can fail'
+  );
+
+  let result;
+  try {
+    await pool.query(`DROP TRIGGER IF EXISTS ${triggerName}`);
+    await pool.query(
+      `CREATE TRIGGER ${triggerName}
+       BEFORE INSERT ON fards
+       FOR EACH ROW
+       SIGNAL SQLSTATE '45000'
+       SET MESSAGE_TEXT = 'forced QA fards insert failure'`
+    );
+    result = await completePayment(citizen, challan.body.challan.psid, 'JazzCash');
+  } finally {
+    await pool.query(`DROP TRIGGER IF EXISTS ${triggerName}`);
+  }
+
+  const filesAfter = new Set(fs.existsSync(directory)
+    ? fs.readdirSync(directory).filter((name) => name.endsWith('.pdf'))
+    : []);
+  for (const name of filesAfter) {
+    if (!filesBefore.has(name)) generatedFardFiles.add(path.join(directory, name));
+  }
+  assert.equal(result.response.status, 500, JSON.stringify(result.body));
+  const [payments] = await pool.execute(
+    'SELECT status FROM payments WHERE id = ?',
+    [challan.body.challan.payment_id]
+  );
+  assert.equal(payments[0].status, 'UNPAID');
+  const [fards] = await pool.execute(
+    'SELECT COUNT(*) AS count FROM fards WHERE payment_id = ?',
+    [challan.body.challan.payment_id]
+  );
+  assert.equal(Number(fards[0].count), 0);
+  assert.deepEqual([...filesAfter].sort(), [...filesBefore].sort());
+});
+
+test('PAY-06 invalid channels and unknown PSID return JSON errors without writes', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const [before] = await pool.execute(
+    `SELECT
+       (SELECT COUNT(*) FROM payments) AS payments,
+       (SELECT COUNT(*) FROM fards) AS fards,
+       (SELECT COUNT(*) FROM audit_logs) AS audit_logs`
+  );
+  const invalidCases = ['Crypto', ''];
+  for (const channel of invalidCases) {
+    const invalid = await requestJson('/api/fards/1bill-callback', {
+      method: 'POST',
+      headers: { ...citizen.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ psid: '999999999999', channel }),
+    });
+    assert.equal(invalid.response.status, 400);
+    assert.match(invalid.response.headers.get('content-type') || '', /application\/json/);
+    assert.equal(invalid.body.message, 'A valid PSID and payment channel are required.');
+  }
+  const missing = await requestJson('/api/fards/1bill-callback', {
+    method: 'POST',
+    headers: { ...citizen.headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ psid: '999999999999', channel: 'JazzCash' }),
+  });
+  assert.equal(missing.response.status, 404);
+  assert.match(missing.response.headers.get('content-type') || '', /application\/json/);
+  const [after] = await pool.execute(
+    `SELECT
+       (SELECT COUNT(*) FROM payments) AS payments,
+       (SELECT COUNT(*) FROM fards) AS fards,
+       (SELECT COUNT(*) FROM audit_logs) AS audit_logs`
+  );
+  assert.deepEqual(after[0], before[0]);
+});
+
+test('SEC5-01 Fard PDFs and storage directories are never served publicly', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  const issued = await completePayment(citizen, challan.body.challan.psid, 'JazzCash');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  const filePath = trackFardFile(issued.body.fard.doc_id);
+  assert.ok(fs.existsSync(filePath));
+
+  const paths = [
+    `/storage/fards/${encodeURIComponent(issued.body.fard.doc_id)}.pdf`,
+    '/storage/fards/',
+  ];
+  for (const pathname of paths) {
+    const publicResponse = await fetch(`${baseUrl}${pathname}`);
+    const authenticatedResponse = await fetch(`${baseUrl}${pathname}`, {
+      headers: citizen.headers,
+    });
+    assert.equal(publicResponse.status, 404, pathname);
+    assert.equal(authenticatedResponse.status, 404, pathname);
+    assert.doesNotMatch(await publicResponse.text(), /%PDF-|OFFICIAL FARD|Bank Reference:/);
+    assert.doesNotMatch(await authenticatedResponse.text(), /%PDF-|OFFICIAL FARD|Bank Reference:/);
+  }
+});
+
+test('SEC5-02 traversal and malformed document IDs cannot escape private storage', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const paths = [
+    '/api/fards/..%2F..%2F.env/download',
+    '/api/fards/..%2F..%2Fserver.js/download',
+    '/api/fards/FARD-2026-123456%2F..%2F..%2Fserver.js/download',
+    '/api/fards/%2e%2e%2f%2e%2e%2f.env/download',
+  ];
+  for (const pathname of paths) {
+    const result = await requestJson(pathname, { headers: citizen.headers });
+    assert.ok([400, 404].includes(result.response.status), `${pathname}: ${result.text}`);
+    assert.match(result.response.headers.get('content-type') || '', /application\/json/);
+    assert.doesNotMatch(result.text, /SESSION_SECRET|require\(['"]|module\.exports|DB_PASS/);
+  }
+});
+
+test('SEC5-03 all Fard APIs require auth and protected page guards no-store and redirect', async () => {
+  const endpoints = [
+    { path: '/api/fards/eligible-parcels' },
+    { path: '/api/fards/challan', method: 'POST' },
+    { path: '/api/fards/1bill-callback', method: 'POST' },
+    { path: '/api/fards/my' },
+    { path: '/api/fards/FARD-2026-123456/download' },
+  ];
+  for (const endpoint of endpoints) {
+    const response = await requestJson(endpoint.path, {
+      method: endpoint.method || 'GET',
+      headers: endpoint.method ? { 'Content-Type': 'application/json' } : {},
+      ...(endpoint.method ? { body: '{}' } : {}),
+    });
+    assert.equal(response.response.status, 401, endpoint.path);
+    assert.match(response.response.headers.get('content-type') || '', /application\/json/);
+  }
+
+  const page = await fetch(`${baseUrl}/fard.html`, { redirect: 'manual' });
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('cache-control') || '', /no-store/);
+  const authJs = fs.readFileSync(path.join(root, 'public', 'js', 'auth.js'), 'utf8');
+  const fardJs = fs.readFileSync(path.join(root, 'public', 'js', 'fard.js'), 'utf8');
+  assert.match(authJs, /window\.location\.replace\('\/login\.html'\)/);
+  assert.match(fardJs, /await window\.loadLandPageSession\(\)/);
+  assert.match(fardJs, /if \(!user\) return/);
+  assert.match(fardJs, /window\.addEventListener\('pageshow', loadPage\)/);
+});
+
+test('SEC5-04 another Citizen cannot challan, pay, or download a Fard', async () => {
+  const owner = await login(demoCitizens.landowner);
+  const otherCitizen = await login({
+    cnic: '1730212345672',
+    password: 'Password123',
+    role: 'Citizen',
+  });
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(owner, fixture.id, 'Personal Record');
+  assert.equal(challan.response.status, 201, JSON.stringify(challan.body));
+  const issued = await completePayment(owner, challan.body.challan.psid, 'JazzCash');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  trackFardFile(issued.body.fard.doc_id);
+
+  const foreignChallan = await generateChallan(otherCitizen, fixture.id, 'Personal Record');
+  assert.equal(foreignChallan.response.status, 403);
+  const foreignPayment = await completePayment(otherCitizen, challan.body.challan.psid, 'JazzCash');
+  assert.equal(foreignPayment.response.status, 403);
+  const foreignDownload = await requestJson(
+    `/api/fards/${encodeURIComponent(issued.body.fard.doc_id)}/download`,
+    { headers: otherCitizen.headers }
+  );
+  assert.equal(foreignDownload.response.status, 403);
+  const [denials] = await pool.execute(
+    `SELECT COUNT(*) AS count FROM audit_logs
+     WHERE user_id = ? AND action = 'access_denied'`,
+    [otherCitizen.user.id]
+  );
+  assert.ok(Number(denials[0].count) >= 3);
+});
+
+test('SEC5-05 Patwari Fard privileges are denied and audited; sidebar hides issuance', async () => {
+  const patwari = await login({
+    cnic: '1730512345675',
+    password: 'Password123',
+    role: 'Patwari',
+  });
+  const owner = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const citizenChallan = await generateChallan(owner, fixture.id, 'Personal Record');
+  assert.equal(citizenChallan.response.status, 201, JSON.stringify(citizenChallan.body));
+
+  const eligible = await requestJson('/api/fards/eligible-parcels', {
+    headers: patwari.headers,
+  });
+  assert.equal(eligible.response.status, 403);
+  const challan = await generateChallan(patwari, fixture.id, 'Personal Record');
+  assert.equal(challan.response.status, 403);
+  const payment = await completePayment(patwari, citizenChallan.body.challan.psid, 'JazzCash');
+  assert.equal(payment.response.status, 403);
+  const [denials] = await pool.execute(
+    `SELECT COUNT(*) AS count FROM audit_logs
+     WHERE user_id = ? AND action = 'access_denied'`,
+    [patwari.user.id]
+  );
+  assert.ok(Number(denials[0].count) >= 3);
+
+  const authJs = fs.readFileSync(path.join(root, 'public', 'js', 'auth.js'), 'utf8');
+  const patwariMenu = authJs.match(/Patwari:\s*\[([\s\S]*?)\n\s*\],/);
+  assert.ok(patwariMenu);
+  assert.doesNotMatch(patwariMenu[1], /Fard Services|Buy Fard|fard\.html/i);
+});
+
+test('SEC5-06 Fard and verify SQL injection payloads do not leak data or damage tables', async () => {
+  const officer = await login({
+    cnic: '1730412345674',
+    password: 'Password123',
+    role: 'Counter Officer',
+  });
+  const payloads = ["' OR '1'='1", '1; DROP TABLE fards;--'];
+  for (const payload of payloads) {
+    const verified = await requestJson(`/api/verify/${encodeURIComponent(payload)}`);
+    assert.equal(verified.response.status, 404);
+    assert.equal(verified.body.status, 'Not Found');
+
+    const eligible = await requestJson(
+      `/api/fards/eligible-parcels?cnic=${encodeURIComponent(payload)}`,
+      { headers: officer.headers }
+    );
+    assert.equal(eligible.response.status, 200, JSON.stringify(eligible.body));
+    assert.deepEqual(eligible.body.parcels, []);
+
+    const callback = await requestJson('/api/fards/1bill-callback', {
+      method: 'POST',
+      headers: { ...officer.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ psid: payload, channel: 'JazzCash' }),
+    });
+    assert.equal(callback.response.status, 400);
+    assert.doesNotMatch(callback.text, /SQL syntax|ER_PARSE_ERROR|SELECT\s/i);
+  }
+  const [tables] = await pool.execute(
+    `SELECT
+       (SELECT COUNT(*) FROM fards) AS fards,
+       (SELECT COUNT(*) FROM payments) AS payments`
+  );
+  assert.ok(Number(tables[0].fards) >= 0);
+  assert.ok(Number(tables[0].payments) >= 0);
+});
+
+test('SEC5-07 foreign Origin is rejected for challan and payment callback', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const foreignOrigin = {
+    ...citizen.headers,
+    'Content-Type': 'application/json',
+    Origin: 'https://evil-site.example',
+  };
+  const [before] = await pool.execute('SELECT COUNT(*) AS count FROM payments');
+  const blockedChallan = await requestJson('/api/fards/challan', {
+    method: 'POST',
+    headers: foreignOrigin,
+    body: JSON.stringify({ land_record_id: fixture.id, purpose: 'Personal Record' }),
+  });
+  assert.equal(blockedChallan.response.status, 403);
+  const [afterChallan] = await pool.execute('SELECT COUNT(*) AS count FROM payments');
+  assert.equal(Number(afterChallan[0].count), Number(before[0].count));
+
+  const validChallan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  assert.equal(validChallan.response.status, 201, JSON.stringify(validChallan.body));
+  const blockedCallback = await requestJson('/api/fards/1bill-callback', {
+    method: 'POST',
+    headers: foreignOrigin,
+    body: JSON.stringify({ psid: validChallan.body.challan.psid, channel: 'JazzCash' }),
+  });
+  assert.equal(blockedCallback.response.status, 403);
+  const [paymentRows] = await pool.execute(
+    'SELECT status FROM payments WHERE id = ?',
+    [validChallan.body.challan.payment_id]
+  );
+  assert.equal(paymentRows[0].status, 'UNPAID');
+});
+
+test('SEC5-08 private download headers, logout invalidation, and BFCache guard', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  const issued = await completePayment(citizen, challan.body.challan.psid, 'JazzCash');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  trackFardFile(issued.body.fard.doc_id);
+  const download = await fetch(
+    `${baseUrl}/api/fards/${encodeURIComponent(issued.body.fard.doc_id)}/download`,
+    { headers: citizen.headers }
+  );
+  assert.equal(download.status, 200);
+  assert.match(download.headers.get('content-type') || '', /application\/pdf/);
+  assert.match(download.headers.get('cache-control') || '', /no-store/);
+  assert.equal(Buffer.from(await download.arrayBuffer()).subarray(0, 5).toString('ascii'), '%PDF-');
+
+  const logout = await fetch(`${baseUrl}/api/auth/logout`, {
+    method: 'POST',
+    headers: citizen.headers,
+  });
+  assert.equal(logout.status, 200);
+  const afterLogout = await requestJson('/api/fards/my', { headers: citizen.headers });
+  assert.equal(afterLogout.response.status, 401);
+
+  const fardHtml = fs.readFileSync(path.join(root, 'public', 'fard.html'), 'utf8');
+  const fardJs = fs.readFileSync(path.join(root, 'public', 'js', 'fard.js'), 'utf8');
+  assert.match(fardHtml, /id="logoutBtn"/);
+  assert.match(fardJs, /window\.addEventListener\('pageshow', loadPage\)/);
+  assert.match(fardJs, /fetch\('\/api\/auth\/logout',\s*\{\s*method:\s*'POST'/);
+  assert.match(fardJs, /window\.location\.replace\('\/login\.html'\)/);
+});
+
+test('AF5-01 Sale Fard challans are blocked for every flagged parcel state', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const cases = [
+    { name: 'disputed', flags: { isDisputed: 1 } },
+    { name: 'mortgaged', flags: { isMortgaged: 1 } },
+    { name: 'inactive', flags: { status: 'Locked' } },
+  ];
+  for (const item of cases) {
+    const fixture = await createParcelFixture({
+      ownerCnic: demoCitizens.landowner.cnic,
+      ownerName: 'Ayesha Khan',
+      ...item.flags,
+    });
+    const response = await generateChallan(citizen, fixture.id, 'Sale / Registry');
+    assert.equal(response.response.status, 400, item.name);
+    assert.match(response.body.message, /blocked|disputed|mortgaged|active/i);
+    const [payments] = await pool.execute(
+      'SELECT COUNT(*) AS count FROM payments WHERE land_record_id = ?',
+      [fixture.id]
+    );
+    assert.equal(Number(payments[0].count), 0);
+  }
+  const fardJs = fs.readFileSync(path.join(root, 'public', 'js', 'fard.js'), 'utf8');
+  assert.match(fardJs, /purpose === 'Sale \/ Registry'[\s\S]*?is_disputed/);
+  assert.match(fardJs, /antiFraud\.textContent = blocked/);
+  assert.match(fardJs, /Sale \/ Registry blocked: this parcel is disputed, mortgaged, or locked\./);
+});
+
+test('AF5-02 parcel flags added after challan reject payment and roll back cleanly', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const directory = path.join(root, 'storage', 'fards');
+  const filesBefore = new Set(fs.existsSync(directory)
+    ? fs.readdirSync(directory).filter((name) => name.endsWith('.pdf'))
+    : []);
+  const challan = await generateChallan(citizen, fixture.id, 'Sale / Registry');
+  assert.equal(challan.response.status, 201, JSON.stringify(challan.body));
+  await pool.execute('UPDATE land_records SET is_disputed = 1 WHERE id = ?', [fixture.id]);
+
+  let callback;
+  try {
+    callback = await completePayment(citizen, challan.body.challan.psid, 'JazzCash');
+  } finally {
+    await pool.execute('UPDATE land_records SET is_disputed = 0 WHERE id = ?', [fixture.id]);
+  }
+  assert.equal(callback.response.status, 400);
+  assert.match(callback.body.message, /rejected.*flagged\/locked/i);
+  const [payments] = await pool.execute(
+    'SELECT status FROM payments WHERE id = ?',
+    [challan.body.challan.payment_id]
+  );
+  assert.equal(payments[0].status, 'UNPAID');
+  const [fards] = await pool.execute(
+    'SELECT COUNT(*) AS count FROM fards WHERE payment_id = ?',
+    [challan.body.challan.payment_id]
+  );
+  assert.equal(Number(fards[0].count), 0);
+  const filesAfter = new Set(fs.existsSync(directory)
+    ? fs.readdirSync(directory).filter((name) => name.endsWith('.pdf'))
+    : []);
+  assert.deepEqual([...filesAfter].sort(), [...filesBefore].sort());
+});
+
+test('AF5-03 Sale Fard is live-revoked in verify API and My Fards UI', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Sale / Registry');
+  const issued = await completePayment(citizen, challan.body.challan.psid, 'JazzCash');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  trackFardFile(issued.body.fard.doc_id);
+  const initial = await requestJson(`/api/verify/${encodeURIComponent(issued.body.fard.doc_id)}`);
+  assert.equal(initial.body.status, 'Verified');
+
+  try {
+    await pool.execute('UPDATE land_records SET is_disputed = 1 WHERE id = ?', [fixture.id]);
+    const revoked = await requestJson(`/api/verify/${encodeURIComponent(issued.body.fard.doc_id)}`);
+    assert.equal(revoked.response.status, 200);
+    assert.equal(revoked.body.status, 'Revoked');
+    assert.match(revoked.body.revocation_reason, /Do NOT proceed with sale or registry/i);
+    const mine = await requestJson('/api/fards/my', { headers: citizen.headers });
+    const record = mine.body.issued_fards.find((item) => item.doc_id === issued.body.fard.doc_id);
+    assert.ok(record);
+    assert.equal(record.status, 'Revoked');
+  } finally {
+    await pool.execute('UPDATE land_records SET is_disputed = 0 WHERE id = ?', [fixture.id]);
+  }
+
+  const verifyJs = fs.readFileSync(path.join(root, 'public', 'js', 'verify.js'), 'utf8');
+  const style = fs.readFileSync(path.join(root, 'public', 'css', 'style.css'), 'utf8');
+  assert.match(verifyJs, /data\.status === 'Revoked' \? 'badge-revoked'/);
+  assert.match(verifyJs, /revokedWarning\.textContent = data\.status === 'Revoked' \? data\.revocation_reason/);
+  assert.match(style, /\.badge-revoked\s*\{[^}]*background:\s*#A50000/is);
+  assert.match(fs.readFileSync(path.join(root, 'public', 'verify.html'), 'utf8'), /id="revoked-warning"/);
+});
+
+test('AF5-04 non-Sale Fards stay Verified but show a live parcel alert', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  const issued = await completePayment(citizen, challan.body.challan.psid, 'Easypaisa');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  trackFardFile(issued.body.fard.doc_id);
+
+  try {
+    await pool.execute('UPDATE land_records SET is_mortgaged = 1 WHERE id = ?', [fixture.id]);
+    const verify = await requestJson(`/api/verify/${encodeURIComponent(issued.body.fard.doc_id)}`);
+    assert.equal(verify.body.status, 'Verified');
+    assert.equal(verify.body.parcel_flagged_warning, true);
+
+    const verifyJs = fs.readFileSync(path.join(root, 'public', 'js', 'verify.js'), 'utf8');
+    const verifyHtml = fs.readFileSync(path.join(root, 'public', 'verify.html'), 'utf8');
+    assert.match(verifyJs, /parcelLiveWarning\.hidden = !data\.parcel_flagged_warning/);
+    assert.match(verifyJs, /Live parcel alert:/);
+    assert.match(verifyHtml, /id="parcel-live-warning"/);
+  } finally {
+    await pool.execute('UPDATE land_records SET is_mortgaged = 0 WHERE id = ?', [fixture.id]);
+  }
+});
+
+test('AF5-05 appending one byte blocks download and logs integrity failure', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  const issued = await completePayment(citizen, challan.body.challan.psid, 'JazzCash');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  const filePath = trackFardFile(issued.body.fard.doc_id);
+  const original = fs.readFileSync(filePath);
+  let tampered;
+  try {
+    fs.appendFileSync(filePath, Buffer.from([0x01]));
+    tampered = await requestJson(
+      `/api/fards/${encodeURIComponent(issued.body.fard.doc_id)}/download`,
+      { headers: citizen.headers }
+    );
+  } finally {
+    fs.writeFileSync(filePath, original);
+  }
+  assert.equal(tampered.response.status, 500);
+  assert.match(tampered.body.message, /Security alert.*integrity/i);
+  const [audit] = await pool.execute(
+    `SELECT action, entity, entity_id, ip_address, created_at
+     FROM audit_logs
+     WHERE action = 'fard.integrity_failure' AND entity_id = ?
+     ORDER BY id DESC LIMIT 1`,
+    [issued.body.fard.doc_id]
+  );
+  assert.equal(audit[0].action, 'fard.integrity_failure');
+  assert.ok(audit[0].entity);
+  assert.ok(audit[0].ip_address);
+  assert.ok(new Date(audit[0].created_at).getTime() > 0);
+});
+
+test('AF5-06 Web Crypto accepts exact PDF bytes and rejects a one-byte edit', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  const issued = await completePayment(citizen, challan.body.challan.psid, 'NBP Counter');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  trackFardFile(issued.body.fard.doc_id);
+  const response = await fetch(
+    `${baseUrl}/api/fards/${encodeURIComponent(issued.body.fard.doc_id)}/download`,
+    { headers: citizen.headers }
+  );
+  assert.equal(response.status, 200);
+  const fileBytes = await response.arrayBuffer();
+  const hashBytes = async (bytes) => Array.from(
+    new Uint8Array(await webcrypto.subtle.digest('SHA-256', bytes)),
+    (byte) => byte.toString(16).padStart(2, '0')
+  ).join('');
+  assert.equal(await hashBytes(fileBytes), issued.body.fard.sha256_hash);
+  const modified = Uint8Array.from(new Uint8Array(fileBytes));
+  modified[modified.length - 1] ^= 1;
+  assert.notEqual(await hashBytes(modified), issued.body.fard.sha256_hash);
+
+  const verifyJs = fs.readFileSync(path.join(root, 'public', 'js', 'verify.js'), 'utf8');
+  const verifyHtml = fs.readFileSync(path.join(root, 'public', 'verify.html'), 'utf8');
+  assert.match(verifyJs, /window\.crypto\.subtle\.digest\('SHA-256', fileBytes\)/);
+  assert.match(verifyJs, /fingerprint === officialHash/);
+  assert.match(verifyJs, /hash-match/);
+  assert.match(verifyJs, /hash-mismatch/);
+  assert.match(verifyHtml, /id="document-file"/);
+});
+
+test('AF5-07 public verification masks CNIC and audit trail records all required events', async () => {
+  const officer = await login({
+    cnic: '1730612345676',
+    password: 'Password123',
+    role: 'Tehsildar',
+  });
+  const fixture = await createParcelFixture({
+    ownerCnic: '1330212345671',
+    ownerName: 'QA Privacy Owner',
+  });
+  const challan = await generateChallan(officer, fixture.id, 'Personal Record');
+  assert.equal(challan.response.status, 201, JSON.stringify(challan.body));
+  const issued = await completePayment(officer, challan.body.challan.psid, 'JazzCash');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  const filePath = trackFardFile(issued.body.fard.doc_id);
+  const verify = await requestJson(`/api/verify/${encodeURIComponent(issued.body.fard.doc_id)}`);
+  assert.equal(verify.response.status, 200);
+  const rawJson = JSON.stringify(verify.body);
+  assert.ok(rawJson.includes('13302-*******-1'));
+  assert.ok(!rawJson.includes(fixture.ownerCnic));
+  assert.ok(verify.body.owners.every((owner) => !/^\d{13}$/.test(owner.owner_cnic)));
+
+  const original = fs.readFileSync(filePath);
+  let integrityResponse;
+  try {
+    fs.appendFileSync(filePath, Buffer.from([0x01]));
+    integrityResponse = await requestJson(
+      `/api/fards/${encodeURIComponent(issued.body.fard.doc_id)}/download`,
+      { headers: officer.headers }
+    );
+  } finally {
+    fs.writeFileSync(filePath, original);
+  }
+  assert.equal(integrityResponse.response.status, 500);
+
+  const [auditRows] = await pool.execute(
+    `SELECT action, entity, entity_id, ip_address, created_at
+     FROM audit_logs
+     WHERE (action IN ('payment.challan_generated', 'payment.completed') AND entity_id = ?)
+        OR (action = 'fard.issued' AND entity_id = ?)
+        OR (action IN ('document.verified', 'fard.integrity_failure') AND entity_id = ?)`,
+    [
+      String(challan.body.challan.payment_id),
+      String(issued.body.fard.id),
+      issued.body.fard.doc_id,
+    ]
+  );
+  const actions = new Set(auditRows.map((row) => row.action));
+  for (const action of [
+    'payment.challan_generated',
+    'payment.completed',
+    'fard.issued',
+    'document.verified',
+    'fard.integrity_failure',
+  ]) assert.ok(actions.has(action), `${action} audit entry should exist`);
+  for (const row of auditRows) {
+    assert.ok(row.entity);
+    assert.ok(row.ip_address);
+    assert.ok(new Date(row.created_at).getTime() > 0);
+  }
+});
+
+test('REL5-01 malformed and extreme Fard inputs return controlled JSON errors', async () => {
+  const officer = await login({
+    cnic: '1730412345674',
+    password: 'Password123',
+    role: 'Counter Officer',
+  });
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const cases = [
+    { land_record_id: 'abc', purpose: 'Personal Record', status: 400 },
+    { land_record_id: -1, purpose: 'Personal Record', status: 400 },
+    { land_record_id: 999999, purpose: 'Personal Record', status: 404 },
+    { land_record_id: fixture.id, purpose: 'InvalidPurpose', status: 400 },
+  ];
+  for (const item of cases) {
+    const response = await requestJson('/api/fards/challan', {
+      method: 'POST',
+      headers: { ...officer.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        land_record_id: item.land_record_id,
+        purpose: item.purpose,
+      }),
+    });
+    assert.equal(response.response.status, item.status, JSON.stringify(response.body));
+    assert.match(response.response.headers.get('content-type') || '', /application\/json/);
+  }
+  const randomId = randomBytes(250).toString('hex');
+  const verify = await requestJson(`/api/verify/${randomId}`);
+  assert.equal(verify.response.status, 404);
+  assert.match(verify.response.headers.get('content-type') || '', /application\/json/);
+  assert.equal(verify.body.status, 'Not Found');
+});
+
+test('REL5-02 missing private PDF returns a security response and integrity audit', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  const issued = await completePayment(citizen, challan.body.challan.psid, 'JazzCash');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  const filePath = trackFardFile(issued.body.fard.doc_id);
+  assert.ok(fs.existsSync(filePath));
+  fs.unlinkSync(filePath);
+
+  const missing = await requestJson(
+    `/api/fards/${encodeURIComponent(issued.body.fard.doc_id)}/download`,
+    { headers: citizen.headers }
+  );
+  assert.equal(missing.response.status, 500);
+  assert.match(missing.body.message, /Security alert.*missing/i);
+  const health = await requestJson('/health');
+  assert.equal(health.response.status, 200);
+  const [audit] = await pool.execute(
+    `SELECT action, entity, entity_id, ip_address, created_at
+     FROM audit_logs
+     WHERE action = 'fard.integrity_failure' AND entity_id = ?
+     ORDER BY id DESC LIMIT 1`,
+    [issued.body.fard.doc_id]
+  );
+  assert.equal(audit[0].action, 'fard.integrity_failure');
+  assert.ok(audit[0].entity);
+  assert.ok(audit[0].ip_address);
+  assert.ok(new Date(audit[0].created_at).getTime() > 0);
+});
+
+test('REL5-03 expired Fards are detected live by public verify and My Fards', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  const issued = await completePayment(citizen, challan.body.challan.psid, 'JazzCash');
+  assert.equal(issued.response.status, 201, JSON.stringify(issued.body));
+  trackFardFile(issued.body.fard.doc_id);
+  const [original] = await pool.execute(
+    'SELECT valid_until FROM fards WHERE id = ?',
+    [issued.body.fard.id]
+  );
+
+  try {
+    await pool.execute(
+      'UPDATE fards SET valid_until = DATE_SUB(NOW(), INTERVAL 1 DAY) WHERE id = ?',
+      [issued.body.fard.id]
+    );
+    const verify = await requestJson(`/api/verify/${encodeURIComponent(issued.body.fard.doc_id)}`);
+    assert.equal(verify.response.status, 200);
+    assert.equal(verify.body.status, 'Expired');
+    const mine = await requestJson('/api/fards/my', { headers: citizen.headers });
+    const record = mine.body.issued_fards.find((item) => item.doc_id === issued.body.fard.doc_id);
+    assert.ok(record);
+    assert.equal(record.status, 'Expired');
+  } finally {
+    await pool.execute(
+      'UPDATE fards SET valid_until = ? WHERE id = ?',
+      [original[0].valid_until, issued.body.fard.id]
+    );
+  }
+});
+
+test('REL5-05 concurrent Citizen, Admin, and public sessions stay isolated', async () => {
+  const citizen = await login(demoCitizens.landowner);
+  const admin = await login({
+    cnic: '1730812345678',
+    password: 'Password123',
+    role: 'Admin',
+  });
+  const fixture = await createParcelFixture({
+    ownerCnic: demoCitizens.landowner.cnic,
+    ownerName: 'Ayesha Khan',
+  });
+  const challan = await generateChallan(citizen, fixture.id, 'Personal Record');
+  assert.equal(challan.response.status, 201, JSON.stringify(challan.body));
+  const payment = await completePayment(citizen, challan.body.challan.psid, 'JazzCash');
+  assert.equal(payment.response.status, 201, JSON.stringify(payment.body));
+  trackFardFile(payment.body.fard.doc_id);
+
+  const [citizenDuringView, adminDuringView, publicDuringView] = await Promise.all([
+    requestJson('/api/fards/my', { headers: citizen.headers }),
+    requestJson('/api/fards/my', { headers: admin.headers }),
+    requestJson(`/api/verify/${encodeURIComponent(payment.body.fard.doc_id)}`),
+  ]);
+  assert.equal(citizenDuringView.response.status, 200);
+  assert.equal(adminDuringView.response.status, 200);
+  assert.ok(citizenDuringView.body.issued_fards.some((item) =>
+    item.doc_id === payment.body.fard.doc_id
+  ));
+  assert.ok(adminDuringView.body.issued_fards.some((item) =>
+    item.doc_id === payment.body.fard.doc_id
+  ));
+  assert.equal(publicDuringView.response.status, 200);
+  assert.equal(publicDuringView.body.status, 'Verified');
+
+  const [citizenAfter, adminAfter, publicAfter, citizenIdentity, adminIdentity] = await Promise.all([
+    requestJson('/api/fards/my', { headers: citizen.headers }),
+    requestJson('/api/fards/my', { headers: admin.headers }),
+    requestJson(`/api/verify/${encodeURIComponent(payment.body.fard.doc_id)}`),
+    requestJson('/api/auth/me', { headers: citizen.headers }),
+    requestJson('/api/auth/me', { headers: admin.headers }),
+  ]);
+  assert.equal(citizenAfter.response.status, 200);
+  assert.equal(adminAfter.response.status, 200);
+  assert.ok(citizenAfter.body.issued_fards.some((item) =>
+    item.doc_id === payment.body.fard.doc_id
+  ));
+  assert.ok(adminAfter.body.issued_fards.some((item) =>
+    item.doc_id === payment.body.fard.doc_id
+  ));
+  assert.equal(publicAfter.response.status, 200);
+  assert.equal(publicAfter.body.status, 'Verified');
+  assert.equal(citizenIdentity.body.user.role, 'Citizen');
+  assert.equal(citizenIdentity.body.user.cnic, demoCitizens.landowner.cnic);
+  assert.equal(adminIdentity.body.user.role, 'Admin');
+  assert.equal(adminIdentity.body.user.cnic, admin.user.cnic);
+});
+
 test('REL-03 database query paths handle errors and health reports outages', () => {
   for (const filename of ['routes/auth.js', 'routes/lands.js']) {
     const source = fs.readFileSync(path.join(root, filename), 'utf8');
@@ -1188,6 +2701,52 @@ test('REL-03 database query paths handle errors and health reports outages', () 
   const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
   assert.match(server, /Database health check failed/);
   assert.match(server, /status: 'error'/);
+});
+
+test('REL5-04 database setup is idempotent and recreates every Fard table', async () => {
+  for (let run = 1; run <= 2; run += 1) {
+    const setup = spawnSync(process.env.ComSpec || 'cmd.exe', [
+      '/d', '/s', '/c', 'npm run db:setup',
+    ], {
+      cwd: root,
+      env: process.env,
+      encoding: 'utf8',
+      timeout: 120000,
+    });
+    assert.equal(setup.status, 0, `db:setup run ${run} failed:\n${setup.stdout}\n${setup.stderr}`);
+    assert.match(setup.stdout, /demo database is ready/i);
+    assert.doesNotMatch(`${setup.stdout}\n${setup.stderr}`, /Database setup failed|Error:/i);
+  }
+
+  const expectedTables = [
+    'audit_logs',
+    'districts',
+    'fards',
+    'land_records',
+    'mozas',
+    'otp_codes',
+    'ownership_history',
+    'payments',
+    'provinces',
+    'roles',
+    'tehsils',
+    'trusted_contacts',
+    'users',
+  ];
+  const [tableRows] = await pool.query('SHOW TABLES');
+  const actualTables = tableRows.map((row) => Object.values(row)[0]).sort();
+  assert.deepEqual(actualTables, expectedTables);
+  const [counts] = await pool.execute(
+    `SELECT
+       (SELECT COUNT(*) FROM users) AS users,
+       (SELECT COUNT(*) FROM land_records) AS land_records,
+       (SELECT COUNT(*) FROM fards) AS fards,
+       (SELECT COUNT(*) FROM payments) AS payments`
+  );
+  assert.equal(Number(counts[0].users), 8);
+  assert.equal(Number(counts[0].land_records), 25);
+  assert.equal(Number(counts[0].fards), 0);
+  assert.equal(Number(counts[0].payments), 0);
 });
 
 test('REL-04 database setup is repeatable and restores the demo baseline', async () => {
@@ -1204,6 +2763,10 @@ test('REL-04 database setup is repeatable and restores the demo baseline', async
     assert.match(setup.stdout, /demo database is ready/i);
     assert.doesNotMatch(`${setup.stdout}\n${setup.stderr}`, /Database setup failed|Error:/i);
   }
+  await stopServer(appProcess);
+  const restarted = await startServer();
+  appProcess = restarted.child;
+  baseUrl = restarted.url;
   const health = await requestJson('/health/db');
   assert.equal(health.response.status, 200);
   assert.deepEqual(health.body, {

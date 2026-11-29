@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Fard Services — Sahoolat Center</title>
+    <link rel="stylesheet" href="/css/tokens.css">
+    <link rel="stylesheet" href="/css/style.css">
+    <script src="/js/app.js" defer></script>
+    <script src="/js/auth.js" defer></script>
+    <script src="/js/fard.js" defer></script>
+  </head>
+  <body>
+    <main class="auth-main container" id="fard-page-loading" aria-live="polite"><p>Checking your account...</p></main>
+    <div class="app-shell" id="fard-page-shell" hidden>
+      <aside class="sidebar" id="dashboard-sidebar" aria-label="Dashboard navigation" aria-hidden="false">
+        <a class="sidebar-brand" href="/dashboard.html">Sahoolat Center</a>
+        <nav class="sidebar-nav">
+          <a href="/dashboard.html">Dashboard</a>
+          <span class="sidebar-user" id="land-user-name"></span>
+          <span class="sidebar-user" id="land-user-cnic"></span>
+          <div class="role-links" id="land-role-links"></div>
+        </nav>
+      </aside>
+      <header class="app-topbar">
+        <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Open dashboard menu" aria-controls="dashboard-sidebar" aria-expanded="false">☰</button>
+        <span class="topbar-title" id="land-topbar-user">Sahoolat Center</span>
+        <div class="topbar-actions"><span class="badge" id="land-user-role"></span><button class="logout-link logout-button" id="logoutBtn" type="button">Logout</button></div>
+      </header>
+      <button class="sidebar-overlay" id="sidebar-overlay" type="button" aria-label="Close dashboard menu" aria-hidden="true" tabindex="-1"></button>
+      <main class="app-main">
+        <div class="dashboard-content">
+          <h1 class="dashboard-heading">Fard Services</h1>
+          <p class="dashboard-lead">Generate an official 1Bill PSID challan and unlock a private PDF after demo payment.</p>
+          <p class="form-message" id="fard-page-message" role="status" aria-live="polite" hidden></p>
+
+          <section class="officer-lookup card" id="officer-lookup" hidden>
+            <h2>Assist Citizen</h2>
+            <div class="lookup-controls">
+              <input class="input" id="lookup-cnic" maxlength="13" placeholder="Citizen CNIC">
+              <input class="input" id="lookup-khasra" maxlength="30" placeholder="Khasra No">
+              <button class="btn btn-outline" id="lookup-button" type="button">Lookup</button>
+            </div>
+          </section>
+
+          <section class="fard-wizard card" aria-label="Fard 1Bill wizard">
+            <div class="wizard-step">
+              <h2>Step 1 — Select Parcel &amp; Purpose</h2>
+              <div class="fard-form-grid">
+                <div class="form-group"><label for="parcel-select">Parcel</label><select class="input" id="parcel-select"><option value="">Select a parcel</option></select></div>
+                <div class="form-group"><label for="purpose-select">Purpose</label><select class="input" id="purpose-select"><option value="Personal Record">Personal Record</option><option value="Sale / Registry">Sale / Registry</option><option value="Loan / Bank">Loan / Bank</option></select></div>
+              </div>
+              <div class="fee-preview" id="fee-preview"></div>
+              <div class="info-banner" id="fard-anti-fraud" hidden></div>
+              <div class="duplicate-banner" id="duplicate-banner" hidden></div>
+              <button class="btn btn-primary" id="generate-challan" type="button">Generate 1Bill PSID Challan</button>
+            </div>
+
+            <div class="wizard-step challan-box" id="payment-step" hidden>
+              <h2>Step 2 — Demo 1Bill / e-Pay Payment</h2>
+              <dl class="challan-details">
+                <div><dt>1Bill PSID</dt><dd><strong id="challan-psid"></strong></dd></div>
+                <div><dt>Amount Due</dt><dd id="challan-fee"></dd></div>
+                <div><dt>Government Treasury</dt><dd id="challan-treasury"></dd></div>
+              </dl>
+              <button class="btn btn-outline copy-button" id="copy-psid" type="button">Copy PSID</button>
+              <p class="privacy-notice">PDF remains locked until 1Bill payment confirmation is received.</p>
+              <div class="form-group"><label for="payment-channel">Payment Channel</label><select class="input" id="payment-channel"><option>JazzCash</option><option>Easypaisa</option><option>HBL / Banking App</option><option>NBP Counter</option></select></div>
+              <button class="btn btn-primary" id="confirm-payment" type="button">Confirm Demo 1Bill Payment</button>
+            </div>
+
+            <section class="success-card" id="success-card" hidden aria-live="polite">
+              <h2>Treasury Receipt</h2>
+              <dl class="receipt-grid">
+                <div><dt>Document ID</dt><dd id="success-doc-id"></dd></div>
+                <div><dt>Bank Reference</dt><dd id="success-bank-ref"></dd></div>
+                <div><dt>PSID</dt><dd id="success-psid"></dd></div>
+                <div><dt>Fee</dt><dd id="success-fee"></dd></div>
+                <div><dt>Treasury Head</dt><dd id="success-treasury"></dd></div>
+                <div class="receipt-validity"><dt>Valid Until</dt><dd id="success-valid-until"></dd></div>
+              </dl>
+              <div class="receipt-actions">
+                <button class="btn btn-primary" id="download-fard" type="button">Download Official PDF</button>
+                <button class="btn btn-outline" id="print-receipt" type="button">Print Treasury Receipt</button>
+                <a class="btn btn-outline" id="verify-fard" href="#">Verify Online</a>
+              </div>
+            </section>
+          </section>
+
+          <section class="section">
+            <h2 class="section-title">Pending Unpaid Challans</h2>
+            <div class="table-wrap"><table class="data-table"><thead><tr><th>PSID</th><th>Parcel</th><th>Purpose</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead><tbody id="pending-table"></tbody></table></div>
+          </section>
+          <section class="section">
+            <h2 class="section-title">My Issued Fards</h2>
+            <div class="table-wrap"><table class="data-table"><thead><tr><th>Document ID</th><th>Purpose</th><th>PSID</th><th>Status</th><th>Valid Until</th><th>Action</th></tr></thead><tbody id="issued-table"></tbody></table></div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>

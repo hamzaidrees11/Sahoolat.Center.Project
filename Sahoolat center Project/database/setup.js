@@ -15,6 +15,8 @@ const connectionOptions = {
 };
 
 const tableNames = [
+  'fards',
+  'payments',
   'audit_logs',
   'ownership_history',
   'land_records',

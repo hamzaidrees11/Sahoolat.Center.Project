@@ -266,10 +266,14 @@ router.get('/stats', async (req, res) => {
          WHERE oh.owner_cnic = ? AND oh.to_date IS NULL AND lr.status = 'Active'`,
         [user.cnic]
       );
+      const [fardRows] = await pool.execute(
+        'SELECT COUNT(*) AS issued_fards FROM fards WHERE requester_user_id = ?',
+        [user.id]
+      );
       return res.json({
         my_parcels: Number(rows[0].my_parcels),
         pending_applications: 0,
-        issued_fards: 0,
+        issued_fards: Number(fardRows[0].issued_fards),
       });
     }
 

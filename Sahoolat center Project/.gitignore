@@ -3,6 +3,7 @@ node_modules/
 storage/uploads/*
 storage/generated/*
 storage/logs/*
+storage/fards/*
 *.log
 !storage/uploads/.gitkeep
 !storage/generated/.gitkeep
