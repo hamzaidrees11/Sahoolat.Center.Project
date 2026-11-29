@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Verify Document — Sahoolat Center</title>
+    <link rel="stylesheet" href="/css/tokens.css">
+    <link rel="stylesheet" href="/css/style.css">
+    <script src="/js/verify.js" defer></script>
+  </head>
+  <body>
+    <header class="public-header">
+      <nav class="public-nav container" aria-label="Main navigation">
+        <a class="brand" href="/">Sahoolat Center</a>
+        <div class="nav-links">
+          <a href="/">Home</a>
+          <a href="/verify.html" aria-current="page">Verify Document</a>
+          <a href="/#services">Services</a>
+          <a href="/#fees">Fee Schedule</a>
+          <a href="/#helpdesk">Helpdesk</a>
+          <a href="/login.html?role=Citizen">Login</a>
+          <a href="/register.html?role=Citizen">Register</a>
+          <a href="/select-role.html">Staff &amp; Executive Login</a>
+        </div>
+      </nav>
+    </header>
+
+    <main class="verification-main container">
+      <section class="card verification-card" aria-labelledby="verify-title">
+        <h1 id="verify-title">Public Document Verification</h1>
+        <p class="section-intro">Check a document reference without signing in.</p>
+        <form id="verify-form" class="verify-form">
+          <div class="form-group">
+            <label for="document-id">Document ID</label>
+            <div class="verify-id-controls">
+              <input class="input" id="document-id" name="id" type="text" maxlength="100" placeholder="FARD-DEMO-VALID" autocomplete="off" required>
+              <button class="btn btn-outline" id="scan-qr-button" type="button">Scan QR Code</button>
+            </div>
+          </div>
+          <button class="btn btn-primary" type="submit">Verify Now</button>
+        </form>
+
+        <section class="qr-preview" id="qr-scanner" aria-label="QR code scanner" hidden>
+          <video id="qr-video" playsinline muted></video>
+          <p id="qr-scanner-message" aria-live="polite">Point the camera at the document QR code.</p>
+          <button class="btn btn-outline" id="stop-qr-button" type="button">Stop Camera</button>
+        </section>
+        <div class="qr-fallback" id="qr-fallback" role="status" hidden>
+          <p>Phone cameras can directly scan the printed QR code to open this page automatically.</p>
+          <p id="qr-fallback-message"></p>
+          <button class="btn btn-outline" id="simulate-qr-button" type="button">Simulate QR Scan (Demo)</button>
+        </div>
+
+        <p class="info-banner">QR information: scan the document QR code or enter its Document ID above to check its demo verification status.</p>
+        <p class="privacy-notice">Full CNIC and mobile numbers are never shown on public verification.</p>
+
+        <section class="verification-result" id="verification-result" aria-live="polite" hidden>
+          <div class="official-record" id="official-record" hidden>
+            <h2>Official Record Card</h2>
+            <div class="record-status-row">
+              <p class="result-id">Document ID: <strong id="result-document-id"></strong></p>
+              <span class="verification-badge" id="verification-badge"></span>
+            </div>
+            <p id="verification-message"></p>
+            <dl class="verify-record-grid">
+              <div><dt>Document Type</dt><dd>Fard for Sale / Record of Rights</dd></div>
+              <div><dt>Location</dt><dd>Khyber Pakhtunkhwa → Haripur → Haripur → Khalabat</dd></div>
+              <div><dt>Parcel Numbers</dt><dd>Khewat: 14 | Khatooni: 28 | Khasra: 104</dd></div>
+              <div><dt>Exact Official Area</dt><dd>5 Marla (1,361.25 Sq. Ft.)</dd></div>
+              <div><dt>Official Owner</dt><dd>Muhammad Aslam</dd></div>
+              <div><dt>Masked CNIC</dt><dd>13302-*******-1</dd></div>
+              <div><dt>Parcel Flags</dt><dd>Active — No Mortgage, No Dispute, Not Locked</dd></div>
+              <div><dt>Issued On</dt><dd>November 1, 2026</dd></div>
+              <div><dt>Valid Until</dt><dd>November 1, 2027</dd></div>
+              <div class="fingerprint-field"><dt>Official SHA-256 Fingerprint</dt><dd id="official-fingerprint"></dd></div>
+            </dl>
+            <button class="btn btn-outline" id="download-demo-button" type="button">Download Genuine Demo Sample</button>
+          </div>
+          <div class="checklist-box" id="visual-checklist" hidden>
+            <h3>Anti-Fraud Visual Match Checklist</h3>
+            <p>Compare the Owner Name, Khasra Number, Area, and Issue Date printed on the physical paper with the official record shown above. Even if the Document ID is real, any mismatch means the paper has been edited/forged.</p>
+          </div>
+          <div id="nonverified-result" hidden>
+            <p class="result-id">Document ID: <strong id="nonverified-document-id"></strong></p>
+            <span class="verification-badge" id="nonverified-badge"></span>
+            <p id="nonverified-message"></p>
+          </div>
+        </section>
+
+        <section class="hash-box" aria-labelledby="hash-title">
+          <h2 id="hash-title">Have the Digital File? Check for Tampering (SHA-256)</h2>
+          <div class="form-group">
+            <label for="document-file">Choose a PDF or text file</label>
+            <input class="input" id="document-file" type="file" accept=".pdf,.txt">
+          </div>
+          <p class="hash-result" id="hash-result" role="status" aria-live="polite"></p>
+        </section>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <p>Sahoolat Center — FYP Prototype (Demo Data Only)</p>
+    </footer>
+  </body>
+</html>

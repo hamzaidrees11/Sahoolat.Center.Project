@@ -6,41 +6,63 @@
     <title>Register — Sahoolat Center</title>
     <link rel="stylesheet" href="/css/tokens.css">
     <link rel="stylesheet" href="/css/style.css">
-    <script src="/js/app.js" defer></script>
+    <script src="/js/auth.js" defer></script>
   </head>
   <body class="auth-page">
     <main class="auth-main container">
       <section class="card auth-card" aria-labelledby="register-title">
         <h1 id="register-title">Create your account</h1>
         <p class="auth-intro">Register to get started with citizen services.</p>
-        <form>
+        <div class="form-message" id="register-message" role="alert" hidden></div>
+        <form id="register-form" novalidate>
           <div class="form-group">
             <label for="full-name">Full Name</label>
             <input class="input" id="full-name" name="fullName" type="text" autocomplete="name" required>
+            <small class="field-error" id="full-name-error"></small>
           </div>
           <div class="form-group">
             <label for="cnic">CNIC</label>
             <input class="input" id="cnic" name="cnic" type="text" inputmode="numeric" autocomplete="username" placeholder="3520212345671" pattern="[0-9]{13}" maxlength="13" minlength="13" required>
+            <small class="field-error" id="cnic-error"></small>
           </div>
           <div class="form-group">
             <label for="mobile">Mobile</label>
             <input class="input" id="mobile" name="mobile" type="tel" inputmode="tel" autocomplete="tel" placeholder="03XXXXXXXXX" pattern="03[0-9]{9}" maxlength="11" minlength="11" required>
+            <small class="field-error" id="mobile-error"></small>
           </div>
           <div class="form-group">
             <label for="email">Email</label>
             <input class="input" id="email" name="email" type="email" autocomplete="email" required>
+            <small class="field-error" id="email-error"></small>
           </div>
           <div class="form-group">
             <label for="password">Password</label>
             <input class="input" id="password" name="password" type="password" autocomplete="new-password" required>
+            <small class="field-error" id="password-error"></small>
           </div>
           <div class="form-group">
             <label for="confirm-password">Confirm Password</label>
             <input class="input" id="confirm-password" name="confirmPassword" type="password" autocomplete="new-password" required>
+            <small class="field-error" id="confirm-password-error"></small>
           </div>
           <button class="btn btn-primary auth-submit" type="submit">Register Account</button>
         </form>
-        <p class="auth-switch">Already registered? <a class="text-link" href="/login.html">Login</a></p>
+        <section id="otp-section" hidden aria-labelledby="otp-title">
+          <h2 id="otp-title">Verify your account</h2>
+          <p>Enter the 6-digit code sent for your account.</p>
+          <div class="demo-banner" id="demo-otp" hidden></div>
+          <div class="form-message" id="otp-message" role="alert" hidden></div>
+          <form id="otp-form" novalidate>
+            <div class="form-group">
+              <label for="otp">6-digit OTP</label>
+              <input class="input" id="otp" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+              <small class="field-error" id="otp-error"></small>
+            </div>
+            <button class="btn btn-primary auth-submit" type="submit">Verify OTP</button>
+          </form>
+        </section>
+        <p class="auth-switch">Already registered? <a class="text-link" href="/login.html?role=Citizen">Login</a></p>
+        <p class="auth-switch"><a class="text-link" href="/select-role.html">Staff &amp; Executive Login</a></p>
       </section>
     </main>
     <footer class="site-footer">

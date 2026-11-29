@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Staff Login — Sahoolat Center</title>
+    <link rel="stylesheet" href="/css/tokens.css">
+    <link rel="stylesheet" href="/css/style.css">
+    <script src="/js/auth.js" defer></script>
+  </head>
+  <body class="auth-page">
+    <main class="auth-main container">
+      <section class="card auth-card" aria-labelledby="role-title">
+        <h1 id="role-title">Staff &amp; Executive Portal</h1>
+        <p class="auth-intro">Select your staff role to continue to its login.</p>
+        <form id="role-selection-form">
+          <div class="form-group">
+            <label for="selected-role">I am a</label>
+            <select class="input" id="selected-role" name="role" required>
+              <option value="">Choose your role</option>
+              <option value="Counter Officer">Counter Officer</option>
+              <option value="Patwari">Patwari</option>
+              <option value="Tehsildar">Tehsildar</option>
+              <option value="Sub-Registrar">Sub-Registrar</option>
+              <option value="Admin">Admin</option>
+            </select>
+          </div>
+          <p class="auth-intro" id="role-note" aria-live="polite">Staff and executive accounts must be created by an Admin.</p>
+          <div class="hero-actions">
+            <button class="btn btn-primary" id="role-login" type="button" disabled>Continue to Login</button>
+          </div>
+        </form>
+        <p class="auth-switch"><a class="text-link" href="/">Back to Home</a></p>
+      </section>
+    </main>
+    <footer class="site-footer">
+      <p>Sahoolat Center — FYP Prototype</p>
+    </footer>
+  </body>
+</html>

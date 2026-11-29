@@ -3,11 +3,10 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="A simple starting point for the Sahoolat Center land record portal.">
-    <title>Sahoolat Center — Home</title>
+    <meta name="description" content="Transparent, accessible land services from Sahoolat Center.">
+    <title>Sahoolat Center — Land Record Portal</title>
     <link rel="stylesheet" href="/css/tokens.css">
     <link rel="stylesheet" href="/css/style.css">
-    <script src="/js/app.js" defer></script>
   </head>
   <body>
     <header class="public-header">
@@ -15,8 +14,13 @@
         <a class="brand" href="/">Sahoolat Center</a>
         <div class="nav-links">
           <a href="/">Home</a>
-          <a href="/login.html">Login</a>
-          <a href="/register.html">Register</a>
+          <a href="/verify.html">Verify Document</a>
+          <a href="#services">Services</a>
+          <a href="#fees">Fee Schedule</a>
+          <a href="#helpdesk">Helpdesk</a>
+          <a href="/login.html?role=Citizen">Login</a>
+          <a href="/register.html?role=Citizen">Register</a>
+          <a href="/select-role.html">Staff &amp; Executive Login</a>
         </div>
       </nav>
     </header>
@@ -25,35 +29,104 @@
       <section class="hero">
         <div class="container">
           <h1>Digital Sahoolat Center &amp; Land Record Portal</h1>
-          <p>Access land services through a simple, convenient portal.</p>
+          <p>Access transparent, convenient land services and track your documents with confidence.</p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="/login.html">Login to Portal</a>
-            <a class="btn btn-outline" href="/register.html">Create Citizen Account</a>
+            <a class="btn btn-primary" href="/login.html?role=Citizen">Login to Portal</a>
+            <a class="btn btn-outline" href="/register.html?role=Citizen">Create Citizen Account</a>
+          </div>
+          <form class="quick-verify-form" action="/verify.html" method="get">
+            <label for="quick-document-id">Verify a Document</label>
+            <div class="quick-verify-controls">
+              <input class="input" id="quick-document-id" name="id" type="text" placeholder="Enter Document ID" required>
+              <button class="btn btn-primary" type="submit">Verify</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="section container" id="services" aria-labelledby="services-title">
+        <h2 class="section-title" id="services-title">Services Guide &amp; Document Checklist</h2>
+        <div class="service-grid">
+          <article class="card service-card">
+            <h3>Fard (Record of Rights)</h3>
+            <p><strong>SLA:</strong> Instant / Same Day</p>
+            <p><strong>Documents:</strong> CNIC, Khasra/Khewat details.</p>
+          </article>
+          <article class="card service-card">
+            <h3>Warasat (Inheritance Intiqal)</h3>
+            <p><strong>SLA:</strong> 3 Working Days</p>
+            <p><strong>Documents:</strong> Death Certificate, FRC, Deceased CNIC, 2 Witnesses.</p>
+          </article>
+          <article class="card service-card">
+            <h3>Registry (Sale Deed)</h3>
+            <p><strong>SLA:</strong> 3 Working Days + 48h Cooling-Off</p>
+            <p><strong>Documents:</strong> Buyer &amp; Seller CNICs, Draft Deed, Tax Challan, 2 Witnesses.</p>
+          </article>
+          <article class="card service-card">
+            <h3>Gift (Hiba)</h3>
+            <p><strong>SLA:</strong> 3 Working Days + 48h Cooling-Off</p>
+            <p><strong>Documents:</strong> Donor &amp; Donee CNICs, Relationship Proof, 2 Witnesses.</p>
+          </article>
+          <article class="card service-card">
+            <h3>Court Order Intiqal</h3>
+            <p><strong>SLA:</strong> 5 Working Days</p>
+            <p><strong>Documents:</strong> Certified Court Decree PDF, Applicant CNIC.</p>
+          </article>
+          <article class="card service-card">
+            <h3>NFC Smart Card</h3>
+            <p><strong>SLA:</strong> 2 Working Days</p>
+            <p><strong>Documents:</strong> Verified Citizen Account, CNIC, 4-Digit PIN.</p>
+            <p class="service-note">Apply, PIN setup, Freeze/Unfreeze, Report Lost, and Officer Access Log are securely managed inside your account after login.</p>
+          </article>
+        </div>
+        <p class="info-banner">Land Search, My Lands, Applications, and Smart Card management require login for citizen privacy and audit logging.</p>
+      </section>
+
+      <section class="section section-muted" id="fees" aria-labelledby="fees-title">
+        <div class="container">
+          <h2 class="section-title" id="fees-title">Official Fee Schedule</h2>
+          <p class="section-intro">Transparent demo fees are shown below. Official charges may change according to applicable rules.</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Service</th>
+                  <th scope="col">Demo fee / basis</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td>Fard Personal</td><td>Rs. 500</td></tr>
+                <tr><td>Fard for Sale/Registry</td><td>Rs. 1,000</td></tr>
+                <tr><td>Warasat Mutation</td><td>Rs. 1,500</td></tr>
+                <tr><td>Smart Card Issuance</td><td>Rs. 1,000</td></tr>
+                <tr><td>Registry Stamp/Tax</td><td>Based on official DC Rate floor</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
 
-      <section class="features container" aria-labelledby="features-title">
-        <h2 class="section-title" id="features-title">Citizen Services</h2>
+      <section class="section container" id="helpdesk" aria-labelledby="helpdesk-title">
+        <h2 class="section-title" id="helpdesk-title">Sahoolat Center Offices &amp; Helpdesk</h2>
         <div class="grid-3">
           <article class="card feature-card">
-            <h3>Land Search &amp; History</h3>
-            <p>Find land information and review its record history.</p>
+            <h3>Tehsil Offices</h3>
+            <p>Haripur, Ghazi, Abbottabad</p>
           </article>
           <article class="card feature-card">
-            <h3>QR-Verified Fard</h3>
-            <p>View Fard records with a convenient verification method.</p>
+            <h3>Office Timings</h3>
+            <p>Mon–Fri, 9:00 AM – 4:00 PM</p>
           </article>
           <article class="card feature-card">
-            <h3>Secure Smart Card</h3>
-            <p>Keep citizen services and identity details together.</p>
+            <h3>Demo Helpdesk</h3>
+            <p>Helpline: 0800-00000 (demo only)<br>Email: helpdesk@example.test</p>
           </article>
         </div>
       </section>
     </main>
 
     <footer class="site-footer">
-      <p>Sahoolat Center — FYP Prototype</p>
+      <p>Sahoolat Center — FYP Prototype (Demo Data Only)</p>
     </footer>
   </body>
 </html>

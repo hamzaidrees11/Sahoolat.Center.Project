@@ -7,27 +7,29 @@
     <link rel="stylesheet" href="/css/tokens.css">
     <link rel="stylesheet" href="/css/style.css">
     <script src="/js/app.js" defer></script>
+    <script src="/js/auth.js" defer></script>
   </head>
   <body>
-    <div class="app-shell">
+    <main class="auth-main container" id="dashboard-loading" aria-live="polite">
+      <p>Checking your account...</p>
+    </main>
+    <div class="app-shell" id="dashboard-shell" hidden>
       <aside class="sidebar" id="dashboard-sidebar" aria-label="Dashboard navigation" aria-hidden="false">
         <a class="sidebar-brand" href="/dashboard.html">Sahoolat Center</a>
         <nav class="sidebar-nav">
           <a href="/dashboard.html" aria-current="page">Dashboard</a>
-          <a href="#">Search Land</a>
-          <a href="#">My Lands</a>
-          <a href="#">Buy Fard</a>
-          <a href="#">Applications</a>
-          <a href="#">My Smart Card</a>
+          <span id="user-name" class="sidebar-user"></span>
+          <span id="user-cnic" class="sidebar-user"></span>
+          <div id="role-links" class="role-links"></div>
         </nav>
       </aside>
 
       <header class="app-topbar">
         <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Open dashboard menu" aria-controls="dashboard-sidebar" aria-expanded="false">☰</button>
-        <span class="topbar-title">Sahoolat Center</span>
+        <span class="topbar-title" id="topbar-user">Sahoolat Center</span>
         <div class="topbar-actions">
-          <span class="badge">Citizen</span>
-          <a class="logout-link" href="/login.html">Logout</a>
+          <span class="badge" id="user-role">Loading...</span>
+          <button class="logout-link logout-button" id="logoutBtn" type="button">Logout</button>
         </div>
       </header>
 
@@ -35,8 +37,8 @@
 
       <main class="app-main">
         <div class="dashboard-content">
-          <h1 class="dashboard-heading">Welcome to your dashboard</h1>
-          <p class="dashboard-lead">Here is an overview of your land services.</p>
+          <h1 class="dashboard-heading" id="dashboard-heading">Welcome to your dashboard</h1>
+          <p class="dashboard-lead" id="dashboard-user-details">Here is an overview of your land services.</p>
 
           <section class="grid-3" aria-label="Account overview">
             <article class="card stat-card">

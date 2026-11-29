@@ -6,14 +6,15 @@
     <title>Login — Sahoolat Center</title>
     <link rel="stylesheet" href="/css/tokens.css">
     <link rel="stylesheet" href="/css/style.css">
-    <script src="/js/app.js" defer></script>
+    <script src="/js/auth.js" defer></script>
   </head>
   <body class="auth-page">
     <main class="auth-main container">
       <section class="card auth-card" aria-labelledby="login-title">
         <h1 id="login-title">Welcome back</h1>
-        <p class="auth-intro">Log in to your Sahoolat Center account.</p>
-        <form>
+        <p class="auth-intro" id="login-intro">Log in to your Sahoolat Center account.</p>
+        <div class="form-message" id="login-message" role="alert" hidden></div>
+        <form id="login-form" novalidate>
           <div class="form-group">
             <label for="cnic">CNIC</label>
             <input class="input" id="cnic" name="cnic" type="text" inputmode="numeric" autocomplete="username" placeholder="3520212345671" pattern="[0-9]{13}" maxlength="13" minlength="13" required>
@@ -24,7 +25,8 @@
           </div>
           <button class="btn btn-primary auth-submit" type="submit">Login</button>
         </form>
-        <p class="auth-switch">New to Sahoolat Center? <a class="text-link" href="/register.html">Create an account</a></p>
+        <p class="auth-switch" id="login-register-switch" hidden>New to Sahoolat Center? <a class="text-link" id="register-link" href="/register.html?role=Citizen">Create a Citizen account</a></p>
+        <p class="auth-switch"><a class="text-link" href="/select-role.html">Staff &amp; Executive Login</a></p>
       </section>
     </main>
     <footer class="site-footer">

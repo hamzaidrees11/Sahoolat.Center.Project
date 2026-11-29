@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Smart Card — Sahoolat Center</title>
+    <link rel="stylesheet" href="/css/tokens.css">
+    <link rel="stylesheet" href="/css/style.css">
+    <script src="/js/app.js" defer></script>
+    <script src="/js/auth.js" defer></script>
+    <script src="/js/smart-card.js" defer></script>
+  </head>
+  <body>
+    <main class="auth-main container" id="smart-card-loading" aria-live="polite">
+      <p>Checking your account...</p>
+    </main>
+
+    <div class="app-shell" id="smart-card-shell" hidden>
+      <aside class="sidebar" id="dashboard-sidebar" aria-label="Dashboard navigation" aria-hidden="false">
+        <a class="sidebar-brand" href="/dashboard.html">Sahoolat Center</a>
+        <nav class="sidebar-nav">
+          <a href="/dashboard.html">Dashboard</a>
+          <span class="sidebar-user" id="smart-card-user-name"></span>
+          <span class="sidebar-user" id="smart-card-user-cnic"></span>
+          <div class="role-links" id="smart-card-role-links"></div>
+        </nav>
+      </aside>
+
+      <header class="app-topbar">
+        <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Open dashboard menu" aria-controls="dashboard-sidebar" aria-expanded="false">☰</button>
+        <span class="topbar-title" id="smart-card-topbar-user">Sahoolat Center</span>
+        <div class="topbar-actions">
+          <span class="badge" id="smart-card-user-role"></span>
+          <button class="logout-link logout-button" id="logoutBtn" type="button">Logout</button>
+        </div>
+      </header>
+
+      <button class="sidebar-overlay" id="sidebar-overlay" type="button" aria-label="Close dashboard menu" aria-hidden="true" tabindex="-1"></button>
+
+      <main class="app-main">
+        <div class="dashboard-content">
+          <p class="info-banner">Smart Card UI ready — live NFC &amp; database operations will be activated in the Smart Card sprint.</p>
+          <div class="info-banner" id="smart-card-action-message" role="status" aria-live="polite" hidden></div>
+          <div id="smart-card-content"></div>
+        </div>
+      </main>
+    </div>
+
+    <template id="citizen-card-template">
+      <h1 class="dashboard-heading">My Smart Card</h1>
+      <p class="dashboard-lead">Manage your citizen smart card and review officer access activity.</p>
+      <section class="card status-summary" aria-label="Smart Card status">
+        <span class="badge badge-pending">Status: Not Issued Yet</span>
+        <p>Your smart card actions are shown as a UI demo and are not saved to the database.</p>
+      </section>
+      <div class="tab-grid">
+        <article class="card action-card">
+          <h2>Apply for Smart Card</h2>
+          <p>Start a demo application for your citizen smart card.</p>
+          <button class="btn btn-primary" type="button" data-demo-action="Application preview only: no Smart Card request was saved.">Apply for Smart Card</button>
+        </article>
+        <article class="card action-card">
+          <h2>Activate Card &amp; Set/Change 4-Digit PIN</h2>
+          <form data-demo-form="pin">
+            <label for="citizen-pin">4-Digit PIN</label>
+            <input class="input" id="citizen-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required>
+            <button class="btn btn-primary" type="submit">Set / Change PIN</button>
+          </form>
+        </article>
+        <article class="card action-card">
+          <h2>Freeze / Unfreeze Card</h2>
+          <p id="freeze-demo-status">Demo status: Unfrozen</p>
+          <button class="btn btn-outline" id="freeze-demo-toggle" type="button" aria-pressed="false">Freeze Card</button>
+        </article>
+        <article class="card action-card">
+          <h2>Report Lost &amp; Request Replacement</h2>
+          <p>Report a lost card and preview the replacement request flow.</p>
+          <button class="btn btn-primary" type="button" data-demo-action="Lost card report preview only: no replacement request was saved.">Report Lost / Request Replacement</button>
+        </article>
+      </div>
+      <section class="section" aria-labelledby="access-log-title">
+        <h2 class="section-title" id="access-log-title">Officer Access Log</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Date &amp; Time</th><th scope="col">Officer</th><th scope="col">Purpose</th><th scope="col">Result</th></tr>
+            </thead>
+            <tbody>
+              <tr><td colspan="4" class="empty-table-cell">No officer has scanned your card yet</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+
+    <template id="admin-card-template">
+      <h1 class="dashboard-heading">Smart Card Management</h1>
+      <p class="dashboard-lead">Admin tools are shown as a UI demo; no card records are created.</p>
+      <section class="card action-card" aria-labelledby="issue-card-title">
+        <h2 id="issue-card-title">Issue New Smart Card</h2>
+        <form data-demo-form="issue">
+          <label for="citizen-card-cnic">Citizen CNIC</label>
+          <input class="input" id="citizen-card-cnic" name="cnic" type="text" inputmode="numeric" pattern="[0-9]{13}" maxlength="13" placeholder="13-digit CNIC" required>
+          <button class="btn btn-primary" type="submit">Generate Card Number &amp; NFC Token</button>
+        </form>
+      </section>
+      <section class="section" aria-labelledby="issued-cards-title">
+        <h2 class="section-title" id="issued-cards-title">Issued / Frozen / Lost Cards</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Citizen</th><th scope="col">Card Number</th><th scope="col">Status</th><th scope="col">Issued</th></tr>
+            </thead>
+            <tbody>
+              <tr><td colspan="4" class="empty-table-cell">No Smart Cards have been issued yet</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+
+    <template id="officer-card-template">
+      <h1 class="dashboard-heading">Scan Citizen Smart Card</h1>
+      <p class="dashboard-lead">Complete the demo 3-factor check before viewing citizen information.</p>
+      <section class="card action-card" aria-labelledby="three-factor-title">
+        <h2 id="three-factor-title">3-Factor Verification</h2>
+        <div class="hero-actions hero-actions-start">
+          <button class="btn btn-primary" type="button" data-demo-action="Web NFC is not active in this demo. Use the manual card entry fallback.">Tap NFC Card (Web NFC)</button>
+          <button class="btn btn-outline" id="manual-entry-toggle" type="button" aria-expanded="false">Manual Card Entry (Demo Fallback)</button>
+        </div>
+        <p class="info-banner session-indicator">10-minute verification session: waiting for card verification.</p>
+        <form class="manual-entry-form" id="manual-card-entry" data-demo-form="officer" hidden>
+          <div class="form-group">
+            <label for="verification-purpose">Purpose</label>
+            <select class="input" id="verification-purpose" name="purpose" required>
+              <option value="">Select a purpose</option>
+              <option>Land transaction</option>
+              <option>Identity verification</option>
+              <option>Application processing</option>
+              <option>Other official purpose</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="citizen-otp">Citizen OTP</label>
+            <input class="input" id="citizen-otp" name="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+          </div>
+          <div class="form-group">
+            <label for="officer-pin">4-Digit PIN</label>
+            <input class="input" id="officer-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required>
+          </div>
+          <button class="btn btn-primary" type="submit">Verify Demo Access</button>
+        </form>
+      </section>
+    </template>
+
+    <template id="unauthorized-card-template">
+      <section class="empty-state" aria-labelledby="unauthorized-title">
+        <h1 class="dashboard-heading" id="unauthorized-title">Not Authorized for Your Role</h1>
+        <p>Your role does not have permission to use Smart Card services.</p>
+        <a class="btn btn-outline" href="/dashboard.html">Return to Dashboard</a>
+      </section>
+    </template>
+  </body>
+</html>
