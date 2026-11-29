@@ -5,25 +5,56 @@ const session = require('express-session');
 const path = require('path');
 const { pool } = require('./config/db');
 const authRoutes = require('./routes/auth');
+const landRoutes = require('./routes/lands');
 const { requireAuth, requireRole } = require('./middleware/auth');
 
 const app = express();
 const port = process.env.PORT || 3000;
 
-app.use(express.json());
+app.disable('x-powered-by');
+
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+  });
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && req.headers.origin) {
+    const origin = req.headers.origin;
+    const protocol = req.secure || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+    const host = req.headers.host;
+    if (host && origin !== `${protocol}://${host}`) {
+      return res.status(403).json({ message: 'Cross-origin request rejected.' });
+    }
+  }
+  next();
+});
+
+app.use(express.json({ limit: '100kb' }));
 app.use(session({
-  secret: process.env.SESSION_SECRET,
+  secret: process.env.SESSION_SECRET || (process.env.NODE_ENV === 'production'
+    ? (() => { throw new Error('SESSION_SECRET is required in production.'); })()
+    : 'sahoolat-local-development-only'),
   resave: false,
   saveUninitialized: false,
   cookie: {
     httpOnly: true,
     sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
   },
 }));
 app.use((req, res, next) => {
-  const protectedPage = req.path === '/dashboard.html' || req.path === '/smart-card.html';
+  const protectedPages = [
+    '/dashboard.html',
+    '/smart-card.html',
+    '/search-land.html',
+    '/my-lands.html',
+  ];
+  const protectedPage = protectedPages.includes(req.path);
   const authRoute = req.path === '/api/auth' || req.path.startsWith('/api/auth/');
-  if (protectedPage || authRoute) {
+  const landRoute = req.path === '/api/lands' || req.path.startsWith('/api/lands/');
+  if (protectedPage || authRoute || landRoute) {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Pragma', 'no-cache');
     res.set('Expires', '0');
@@ -31,6 +62,7 @@ app.use((req, res, next) => {
   next();
 });
 app.use('/api/auth', authRoutes);
+app.use('/api/lands', landRoutes);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });

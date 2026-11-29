@@ -174,37 +174,42 @@ if (roleSelectionForm) {
 
 window.roleMenus = {
   Citizen: [
-    { label: 'Search Land', href: '#' },
-    { label: 'My Lands', href: '#' },
+    { label: 'Search Land', href: '/search-land.html' },
+    { label: 'My Lands', href: '/my-lands.html' },
     { label: 'Buy Fard', href: '#' },
     { label: 'Applications', href: '#' },
     { label: 'My Smart Card', href: '/smart-card.html' },
   ],
   'Counter Officer': [
     { label: 'Applications', href: '#' },
+    { label: 'Search Land', href: '/search-land.html' },
     { label: 'Verify Documents', href: '/verify.html' },
     { label: 'Issue Receipts', href: '#' },
     { label: 'Scan Smart Card', href: '/smart-card.html' },
   ],
   Patwari: [
     { label: 'Land Records', href: '#' },
+    { label: 'Search Land', href: '/search-land.html' },
     { label: 'Ownership Updates', href: '#' },
     { label: 'Field Reports', href: '#' },
   ],
   Tehsildar: [
     { label: 'Review Applications', href: '#' },
+    { label: 'Search Land', href: '/search-land.html' },
     { label: 'Land Records', href: '#' },
     { label: 'Officer Reports', href: '#' },
     { label: 'Scan Smart Card', href: '/smart-card.html' },
   ],
   'Sub-Registrar': [
     { label: 'Registration Queue', href: '#' },
+    { label: 'Search Land', href: '/search-land.html' },
     { label: 'Registered Deeds', href: '#' },
     { label: 'Applications', href: '#' },
     { label: 'Scan Smart Card', href: '/smart-card.html' },
   ],
   Admin: [
     { label: 'User Management', href: '#' },
+    { label: 'Search Land', href: '/search-land.html' },
     { label: 'Role Management', href: '#' },
     { label: 'Audit Logs', href: '#' },
     { label: 'Smart Cards', href: '/smart-card.html' },
@@ -212,10 +217,78 @@ window.roleMenus = {
   ],
 };
 
+window.loadLandPageSession = async function loadLandPageSession() {
+  const response = await fetch('/api/auth/me', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  if (response.status === 401) {
+    window.location.replace('/login.html');
+    return null;
+  }
+
+  const data = await response.json();
+  if (!response.ok || !data.user) {
+    throw new Error(data.message || 'Unable to check your account.');
+  }
+
+  const user = data.user;
+  document.querySelector('#land-user-name').textContent = user.full_name;
+  document.querySelector('#land-user-cnic').textContent = user.cnic;
+  document.querySelector('#land-user-role').textContent = user.role;
+  document.querySelector('#land-topbar-user').textContent = `${user.full_name} | ${user.cnic}`;
+
+  const linksContainer = document.querySelector('#land-role-links');
+  linksContainer.replaceChildren();
+  (window.roleMenus[user.role] || []).forEach(({ label, href }) => {
+    const link = document.createElement('a');
+    link.href = href;
+    link.textContent = label;
+    if (href === window.location.pathname) link.setAttribute('aria-current', 'page');
+    linksContainer.appendChild(link);
+  });
+  return user;
+};
+
 const dashboardHeading = document.querySelector('#dashboard-heading');
 if (dashboardHeading) {
   const dashboardShell = document.querySelector('#dashboard-shell');
   const dashboardLoading = document.querySelector('#dashboard-loading');
+
+  async function loadDashboardStats(user) {
+    const errorMessage = document.querySelector('#dashboard-stats-error');
+    errorMessage.hidden = true;
+    try {
+      const response = await fetch('/api/lands/stats', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (response.status === 401) {
+        window.location.replace('/login.html');
+        return false;
+      }
+
+      const stats = await response.json();
+      if (!response.ok) throw new Error(stats.message || 'Unable to load land statistics.');
+
+      const labels = user.role === 'Citizen'
+        ? ['My Parcels', 'Pending Applications', 'Issued Fards']
+        : ['Total Parcels', 'Mortgaged / Disputed', 'Active Parcels'];
+      const values = user.role === 'Citizen'
+        ? [stats.my_parcels, stats.pending_applications, stats.issued_fards]
+        : [stats.total_parcels, stats.mortgaged_or_disputed, stats.active_parcels];
+
+      labels.forEach((label, index) => {
+        document.querySelector(`#stat-label-${['one', 'two', 'three'][index]}`).textContent = label;
+        document.querySelector(`#stat-value-${['one', 'two', 'three'][index]}`).textContent = values[index];
+      });
+      return true;
+    } catch (error) {
+      errorMessage.textContent = `Land statistics unavailable: ${error.message}`;
+      errorMessage.hidden = false;
+      return true;
+    }
+  }
 
   async function loadDashboardSession() {
     dashboardShell.hidden = true;
@@ -242,6 +315,7 @@ if (dashboardHeading) {
         link.textContent = label;
         container.appendChild(link);
       });
+      if (!(await loadDashboardStats(user))) return;
       dashboardShell.hidden = false;
       dashboardLoading.hidden = true;
     } catch (error) {

@@ -5,7 +5,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "db:setup": "node database/setup.js"
+    "db:setup": "node database/setup.js",
+    "test": "node --test tests/full-system.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

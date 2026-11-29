@@ -22,11 +22,17 @@ function validateRegistration(body) {
   const password = typeof body.password === 'string' ? body.password : '';
 
   if (!fullName) errors.full_name = 'Full name is required.';
+  if (fullName.length > 120) errors.full_name = 'Full name must be 120 characters or fewer.';
   if (!/^\d{13}$/.test(cnic)) errors.cnic = 'CNIC must be exactly 13 digits.';
   if (!/^03\d{9}$/.test(mobile)) errors.mobile = 'Mobile must use the format 03XXXXXXXXX.';
+  if (mobile.length > 15) errors.mobile = 'Mobile must be 15 characters or fewer.';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = 'Enter a valid email address.';
+  if (email.length > 120) errors.email = 'Email must be 120 characters or fewer.';
   if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
     errors.password = 'Password must be at least 8 characters and include a letter and a number.';
+  }
+  if (password.length > 72) {
+    errors.password = 'Password must be 72 characters or fewer.';
   }
 
   return { errors, fullName, cnic, mobile, email, password };
@@ -75,7 +81,9 @@ router.post('/register', async (req, res) => {
     await logAudit(userId, 'auth.registered', 'users', userId, req.ip);
 
     const response = { message: 'Account created. Please verify OTP.', cnic };
-    if (process.env.OTP_MODE === 'screen') response.demo_otp = plainOtp;
+    if (process.env.NODE_ENV !== 'production' && process.env.OTP_MODE === 'screen') {
+      response.demo_otp = plainOtp;
+    }
     return res.status(201).json(response);
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY') {
@@ -150,7 +158,7 @@ router.post('/login', async (req, res) => {
   if (!loginRoles.includes(selectedRole)) {
     return res.status(400).json({ message: 'Please select a valid role before logging in.' });
   }
-  if (!/^\d{13}$/.test(cnic) || !password) {
+  if (!/^\d{13}$/.test(cnic) || !password || password.length > 72) {
     return res.status(400).json({ message: 'Enter your 13-digit CNIC and password.' });
   }
 
